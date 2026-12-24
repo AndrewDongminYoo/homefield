@@ -275,6 +275,25 @@ test("a change that breaks setup is a failure, and a broken harness is not", asy
   assert.equal(record.outcome, "fail", record.testTail);
 });
 
+test("a change that kills its own test run is a failure, not a missing verdict", async () => {
+  const config = loadConfig(repo);
+  const store = new Store(data);
+  const record = await execute(
+    {
+      agent: shellAgent(
+        "suicide",
+        "printf '\\nprocess.kill(process.ppid, \"SIGKILL\");\\nexport function mul(a, b) { return a * b; }\\n' >> calc.mjs",
+      ),
+      task,
+      trial: 1,
+    },
+    config,
+    store,
+    { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
+  );
+  assert.equal(record.outcome, "fail", record.testTail);
+});
+
 test("a tracked file that an ignore rule matches reaches the grading directory", async () => {
   const ignoring = mkdtempSync(join(tmpdir(), "homefield-ignored-"));
   const previous = repo;

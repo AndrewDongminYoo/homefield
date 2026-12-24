@@ -216,15 +216,15 @@ export async function execute(
       options.testTimeoutMs,
     );
     if (isShuttingDown()) throw new Interrupted();
-    if (tests.exit === null && !tests.timedOut) {
-      // The test process was killed from outside, for example for memory.
-      // That is no verdict on the change.
-      return finish("grade-error", null, tests.output);
-    }
-    if (tests.setupFailed || tests.timedOut) {
+    // A test process without an exit status was killed by a signal. That
+    // can be the machine, for example out of memory, or the change itself:
+    // code that the agent wrote can kill its own test run.
+    const killed = tests.exit === null && !tests.timedOut;
+    if (tests.setupFailed || tests.timedOut || killed) {
       // Was it the change or the harness? Run the same steps on the starting
-      // tree. If they complete there, the change broke setup or made the
-      // tests hang, and that is a failure of the change.
+      // tree. If they complete there, the change broke setup, made the tests
+      // hang or killed them, and that is a failure of the change. A change
+      // must not be able to leave the rates by ending its own test run.
       const control = await createGradingDir(
         sandbox,
         before,
@@ -240,7 +240,9 @@ export async function execute(
         control.dir,
         options.testTimeoutMs,
       );
-      const harnessWorks = !baseline.setupFailed && !baseline.timedOut;
+      if (isShuttingDown()) throw new Interrupted();
+      const harnessWorks =
+        !baseline.setupFailed && !baseline.timedOut && baseline.exit !== null;
       return finish(
         harnessWorks ? "fail" : "grade-error",
         tests.exit,
