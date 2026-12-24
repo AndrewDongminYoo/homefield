@@ -1,51 +1,67 @@
 # homefield
 
-Benchmark coding agents on your own repository.
-The tasks come from your git history, and the tests you already wrote grade the result.
+English · [한국어](README.ko.md)
 
-Public leaderboards say which agent is best on someone else's code.
-They do not say which agent is best on yours, whether the one you pay for got worse last month, or whether a switch is worth the cost.
-`homefield` answers those three questions with data from your own machine.
+**Find out which coding agent works best on your own code.**
 
-```console
-$ homefield mine
-candidates  63 commits change source and tests together
-  ok   62e1f83536 fix(sorter): visit named arrays inside inline array elements
-  ok   0630f85ec1 feat(sorter): sort arrays at configured key paths
-  ...
-tasks       8 gradable tasks saved
+`homefield` takes changes that you already merged, asks each agent (Claude Code, Codex, OpenCode, or any other command line agent) to make the same change again, and checks the result with the tests you wrote for it.
+You get a scoreboard for your repository, not for someone else's.
 
-$ homefield run --agents claude,codex
-[1/16] pass        codex      62e1f83536 148s
-[2/16] pass        claude     62e1f83536 96s $1.42 claude-opus-5-6
-...
+![A homefield report: three agents, the share of tasks each solved, time and cost](site/report.png)
 
-$ homefield report --open
+## Why
+
+Public leaderboards measure other people's code.
+They cannot tell you:
+
+- which agent is best on **your** code,
+- whether the agent you pay for **got worse** last month,
+- whether a switch would **pay for itself**.
+
+`homefield` answers these with data from your machine.
+Nothing is uploaded.
+
+## Quick start
+
+```bash
+npm install -g homefield        # Node.js 24 or later
+
+cd ~/code/my-project
+homefield doctor                           # are the agents installed?
+homefield mine                             # turn past commits into tasks (no model is called)
+homefield run --agents claude,codex        # let each agent try them
+homefield report --open                    # see the scoreboard
 ```
+
+`mine` is free and takes a few minutes.
+`run` starts real agent sessions, so it uses your agent subscription or API credit: about one US dollar per task at list price for a flagship model in the first measurements.
 
 ## How it works
 
-1. **Mine.**
-   `homefield mine` reads the history and keeps the commits that changed source files and test files together.
-   For each one it builds a clean copy of the parent commit, adds the tests from the commit, and runs them.
-   A commit becomes a task only when those tests fail on the parent and pass on the commit itself.
-1. **Run.**
-   For each task and agent, `homefield run` creates a new directory that holds the parent tree as a snapshot.
-   The original history is not in it, so an agent cannot read the answer out of git.
-   The agent works with its normal command line interface, in one of two modes:
-   - `spec` (default): the failing tests of the original commit are in the checkout, and the instruction is to make them pass without editing them.
-     The request is unambiguous, so this mode compares agents fairly.
-   - `blind`: the agent gets only the commit message, and the tests stay hidden until grading.
-     This mode measures how well an agent infers intent, and it also fails every agent on a task whose message does not say enough.
-1. **Grade.**
-   When the agent stops, the harness writes the original test files over anything the agent did to them and runs the tests.
-   The result, the time, the token counts, the cost and the model identifiers that the agent reported go into an append-only log.
-   The patch and the agent's own output are saved next to it, so every result can be read afterwards.
-1. **Report.**
-   `homefield report` writes one self-contained HTML file with the scoreboard, confidence intervals, a task-by-agent grid and a paired significance test.
-1. **Watch.**
-   `homefield drift` compares the last days with the earlier runs of the same tasks.
-   It exits with status 3 when the pass rate dropped beyond chance or when an agent started to report a different model, so a scheduled job can alert on it.
+Think of a past commit as an exam question with an answer key: the commit changed some code, and it came with tests that prove the change works.
+
+1. **Mine: collect the questions.**
+   `homefield mine` looks for commits that changed source files and test files together.
+   It keeps a commit only when its tests fail before the change and pass after it.
+   That check is what makes the task gradable.
+1. **Run: let each agent answer.**
+   The agent gets a copy of the code as it was before the commit.
+   The copy holds no git history, so the answer cannot be looked up.
+   There are two ways to ask:
+   - `spec` (default): the failing tests are in the copy, and the agent is told to make them pass without editing them.
+     The request is exact, so this is the fair comparison.
+   - `blind`: the agent sees only the commit message.
+     This measures how well an agent guesses intent, and every agent fails a task whose message says too little.
+1. **Grade: check the answer.**
+   The change is applied in a fresh directory that the agent never touched, together with the original tests.
+   Tests or test helpers that the agent edited are ignored.
+   Time, token counts, cost and the models that answered are recorded, and the patch and the transcript are saved.
+1. **Report: read the scoreboard.**
+   One HTML file: the share of tasks each agent solved with a 95% interval, a paired significance test, time, cost per solved task, and every task side by side.
+   It does not name a winner when the numbers cannot tell the agents apart.
+1. **Watch: notice when something changes.**
+   Run the same tasks again later.
+   `homefield drift` exits with status 3 when an agent's pass rate dropped beyond chance or when it started to report a different model.
 
 ## Install
 
