@@ -1,5 +1,5 @@
 import { buildPrompt, makeClassifier } from "./classify.ts";
-import { run, tail } from "./proc.ts";
+import { isShuttingDown, run, tail } from "./proc.ts";
 import {
   createSandbox,
   materialize,
@@ -212,6 +212,24 @@ export async function findCandidates(
   return tasks;
 }
 
+/** Why a commit is not a task. `isFinal` reads these, so they are named once. */
+export const REASON = {
+  alreadyPasses: "tests already pass at parent",
+  interrupted: "test run was interrupted",
+  sourceDoesNotPass: "tests do not pass with the commit's source changes",
+} as const;
+
+/**
+ * True when a test run has no meaning: the program is stopping, or the test
+ * process was killed from outside and has no exit status.
+ */
+function wasCutOff(result: {
+  exit: number | null;
+  timedOut: boolean;
+}): boolean {
+  return isShuttingDown() || (result.exit === null && !result.timedOut);
+}
+
 /**
  * Check that the task can be graded: the tests of the target commit fail on
  * the parent tree, and pass once the commit's source changes are applied.
@@ -231,6 +249,15 @@ export async function validateTask(
   try {
     await overlayTests(repo, task.sha, task.testFiles, sandbox.dir);
     const before = await runTests(config, task, sandbox.dir, timeoutMs);
+    if (wasCutOff(before)) {
+      return {
+        checkedAt,
+        failToPass: false,
+        parentExit: null,
+        reason: REASON.interrupted,
+        targetExit: null,
+      };
+    }
     if (before.setupFailed || before.timedOut) {
       return {
         checkedAt,
@@ -247,13 +274,22 @@ export async function validateTask(
         checkedAt,
         failToPass: false,
         parentExit: 0,
-        reason: "tests already pass at parent",
+        reason: REASON.alreadyPasses,
         targetExit: null,
       };
     }
     for (const path of task.sourceFiles)
       await materialize(["-C", repo], task.sha, path, sandbox.dir);
     const after = await runTests(config, task, sandbox.dir, timeoutMs);
+    if (wasCutOff(after)) {
+      return {
+        checkedAt,
+        failToPass: false,
+        parentExit: before.exit,
+        reason: REASON.interrupted,
+        targetExit: null,
+      };
+    }
     if (after.setupFailed || after.timedOut) {
       return {
         checkedAt,
@@ -271,9 +307,7 @@ export async function validateTask(
       detail: ok ? undefined : tail(after.output, 12),
       failToPass: ok,
       parentExit: before.exit,
-      reason: ok
-        ? undefined
-        : "tests do not pass with the commit's source changes",
+      reason: ok ? undefined : REASON.sourceDoesNotPass,
       targetExit: after.exit,
     };
   } finally {
@@ -285,7 +319,7 @@ export async function validateTask(
 export function isFinal(validation: Validation): boolean {
   return (
     validation.failToPass ||
-    validation.reason === "tests already pass at parent" ||
-    validation.reason === "tests do not pass with the commit's source changes"
+    validation.reason === REASON.alreadyPasses ||
+    validation.reason === REASON.sourceDoesNotPass
   );
 }

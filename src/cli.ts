@@ -1,40 +1,46 @@
 #!/usr/bin/env node
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { constants as osConstants, homedir, userInfo } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { renderHtml, renderMarkdown, renderMemo } from "./report.ts";
 import { drift, estimateCost } from "./stats.ts";
-import { flagNumber, flagString, parseArgs } from "./args.ts";
+import {
+  flagCount,
+  flagNumber,
+  flagString,
+  parseArgs,
+  unknownFlags,
+} from "./args.ts";
 import type { Parsed } from "./args.ts";
-import { checkLicense, currentLicense, storeLicense } from "./license.ts";
+import {
+  checkLicense,
+  currentLicense,
+  installedLicense,
+  storeLicense,
+} from "./license.ts";
 import {
   cronLine,
   hasChange,
   LAUNCHD_LABEL,
+  launchAgentPath,
   launchdPlist,
   loadPortfolio,
   needsLicense,
-  nextTrial,
   nightMessage,
   parseTime,
   postWebhook,
-  rotate,
   scheduleEnv,
 } from "./team.ts";
 import type { NightResult, Portfolio } from "./team.ts";
 import { loadConfig } from "./config.ts";
-import {
-  DEFAULT_MINE_OPTIONS,
-  findCandidates,
-  isFinal,
-  validateTask,
-} from "./mine.ts";
+import { DEFAULT_MINE_OPTIONS, findCandidates, validateTask } from "./mine.ts";
 import { agentVersion, parseClaude, PRESETS, resolveAgent } from "./agents.ts";
 import { makeClassifier } from "./classify.ts";
 import { namesPath, patchStats, scrubPaths } from "./patch.ts";
-import { killAllChildren, run } from "./proc.ts";
+import { isShuttingDown, killAllChildren, killAllNow, run } from "./proc.ts";
 import { disposeAllSandboxes } from "./sandbox.ts";
-import { execute, plan } from "./runner.ts";
+import { execute, Interrupted } from "./runner.ts";
+import { mineDecision, selectRuns, selectTasks } from "./select.ts";
 import { defaultDataDir, Store } from "./store.ts";
 import type { AgentSpec, RunRecord, Task } from "./types.ts";
 
@@ -150,7 +156,7 @@ async function report(
     runs,
     sourceLinesByRun,
     tasks,
-    windowDays: flagNumber(parsed, "window-days", 7),
+    windowDays: flagCount(parsed, "window-days", 7),
   };
   const memoPath = flagString(parsed, "memo");
   if (memoPath !== undefined) {
@@ -306,36 +312,88 @@ function schedule(parsed: Parsed, portfolioFile: string): number {
     log("Add --install to write this to ~/Library/LaunchAgents.");
     return 0;
   }
-  const target = join(
-    homedir(),
-    "Library",
-    "LaunchAgents",
-    `${LAUNCHD_LABEL}.plist`,
-  );
+  const target = launchAgentPath(homedir());
   mkdirSync(logDir, { recursive: true });
-  writeFileSync(target, plist);
+  // A new account has no LaunchAgents directory yet.
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, plist, { mode: 0o644 });
   log(`wrote ${target}`);
   log(`start it with: launchctl bootstrap gui/$(id -u) ${target}`);
   log(`stop it with:  launchctl bootout gui/$(id -u)/${LAUNCHD_LABEL}`);
   return 0;
 }
 
-/** On Ctrl-C, stop the agents and remove the sandboxes before leaving. */
+/**
+ * On an interrupt, stop the agents and remove the sandboxes before leaving.
+ * The first signal waits a moment for the agents to stop. A second one does
+ * not wait. A closed terminal (SIGHUP) is handled like Ctrl-C, because the
+ * agents run in their own process groups and would otherwise live on.
+ */
 function installInterruptHandler(): void {
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.once(signal, () => {
+  let stopping = false;
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    const code = 128 + osConstants.signals[signal];
+    process.on(signal, () => {
+      if (stopping) {
+        killAllNow();
+        disposeAllSandboxes();
+        process.exit(code);
+      }
+      stopping = true;
+      process.stderr.write(
+        `\nhomefield: ${signal} received, stopping agents... finished runs are saved\n`,
+      );
       void killAllChildren().then(() => {
         disposeAllSandboxes();
-        process.stderr.write(
-          `\nhomefield: stopped by ${signal}; finished runs are saved\n`,
-        );
-        process.exit(130);
+        process.exit(code);
       });
     });
   }
 }
 
+/** The flags each command takes. Anything else is refused before work starts. */
+const COMMON_FLAGS = ["help", "repo", "data", "timeout"];
+const FLAGS: Record<string, readonly string[]> = {
+  doctor: [],
+  drift: ["alpha", "baseline-days", "json", "min-runs", "mode", "window-days"],
+  license: [],
+  mine: ["limit", "max-checks", "max-lines", "revalidate", "scan", "why"],
+  nightly: ["portfolio"],
+  report: ["current", "memo", "open", "out", "repos", "window-days"],
+  run: [
+    "agent-timeout",
+    "agents",
+    "jobs",
+    "keep",
+    "mode",
+    "next-trial",
+    "only",
+    "resume",
+    "rotate",
+    "tasks",
+    "trials",
+  ],
+  schedule: ["at", "install", "portfolio"],
+  show: [],
+  tasks: ["json"],
+};
+
+/**
+ * A reader that closes the pipe early, as `homefield tasks | head` does, is
+ * not an error. Without this, the next write ends the program with a stack
+ * trace.
+ */
+function ignoreClosedPipe(): void {
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "EPIPE") process.exit(0);
+      throw error;
+    });
+  }
+}
+
 async function main(): Promise<number> {
+  ignoreClosedPipe();
   installInterruptHandler();
   const [command, ...rest] = process.argv.slice(2);
   const parsed = parseArgs(rest, [
@@ -358,6 +416,17 @@ async function main(): Promise<number> {
   ) {
     process.stdout.write(HELP);
     return 0;
+  }
+  const allowed = FLAGS[command];
+  if (allowed !== undefined) {
+    const unknown = unknownFlags(parsed, [...COMMON_FLAGS, ...allowed]);
+    if (unknown.length > 0) {
+      // A mistyped flag must not fall back to a default that starts paid runs.
+      log(
+        `Unknown flag for \`${command}\`: ${unknown.map((f) => `--${f}`).join(", ")}. See \`homefield help\`.`,
+      );
+      return 2;
+    }
   }
   if (command === "doctor") {
     let ok = true;
@@ -407,10 +476,16 @@ async function main(): Promise<number> {
     );
     const portfolio = loadPortfolio(file);
     if (needsLicense(portfolio)) {
-      const check = currentLicense();
+      // The scheduled job will not see HOMEFIELD_LICENSE, so `schedule`
+      // counts only a key that is installed.
+      const check =
+        command === "schedule" ? installedLicense() : currentLicense();
       if (!check.ok) {
         log(
           `A portfolio with several repositories or a webhook is a Team feature, and ${check.reason}.\n` +
+            (command === "schedule" && process.env["HOMEFIELD_LICENSE"]
+              ? "The scheduled job does not inherit HOMEFIELD_LICENSE.\n"
+              : "") +
             "Install a key with: homefield license install <key>\n" +
             "One repository without a webhook runs without a license.",
         );
@@ -435,7 +510,7 @@ async function main(): Promise<number> {
   const store = new Store(
     resolve(flagString(parsed, "data") ?? defaultDataDir(repo)),
   );
-  const timeoutMs = flagNumber(parsed, "timeout", 600) * 1000;
+  const timeoutMs = flagNumber(parsed, "timeout", 600, { min: 1 }) * 1000;
 
   if (command === "mine") {
     const config = loadConfig(repo);
@@ -445,41 +520,35 @@ async function main(): Promise<number> {
     log(`test        ${config.test}`);
     const candidates = await findCandidates(repo, config, {
       ...DEFAULT_MINE_OPTIONS,
-      maxSourceLines: flagNumber(
+      maxSourceLines: flagCount(
         parsed,
         "max-lines",
         DEFAULT_MINE_OPTIONS.maxSourceLines,
       ),
-      scan: flagNumber(parsed, "scan", DEFAULT_MINE_OPTIONS.scan),
+      scan: flagCount(parsed, "scan", DEFAULT_MINE_OPTIONS.scan),
     });
     log(
       `candidates  ${candidates.length} commits change source and tests together`,
     );
-    const limit = flagNumber(parsed, "limit", 20);
+    const limit = flagCount(parsed, "limit", 20);
     const known = new Map(store.loadTasks().map((t) => [t.id, t]));
     const accepted: Task[] = [];
-    const maxChecks = flagNumber(
-      parsed,
-      "max-checks",
-      Number.POSITIVE_INFINITY,
-    );
+    const maxChecks = flagCount(parsed, "max-checks", Number.POSITIVE_INFINITY);
     let checks = 0;
     for (const candidate of candidates) {
       if (accepted.length >= limit) break;
       const previous = known.get(candidate.id);
-      // A setup failure or a timeout is checked again; a real verdict is kept.
-      if (
-        previous?.validation &&
-        isFinal(previous.validation) &&
-        !parsed.flags.has("revalidate")
-      ) {
-        if (previous.validation.failToPass) accepted.push(previous);
-        continue;
-      }
+      // A setup failure, a timeout or an interrupt is checked again; a real
+      // verdict is kept.
+      const decision = mineDecision(previous, parsed.flags.has("revalidate"));
+      if (decision === "keep" && previous) accepted.push(previous);
+      if (decision !== "check") continue;
       // A cap on the work: validation runs the test suite twice per commit.
       if (checks >= maxChecks) break;
       checks += 1;
       const validation = await validateTask(repo, config, candidate, timeoutMs);
+      // A check that was cut off says nothing about the commit.
+      if (isShuttingDown()) break;
       candidate.validation = validation;
       known.set(candidate.id, candidate);
       const mark = validation.failToPass ? "ok  " : "skip";
@@ -518,50 +587,33 @@ async function main(): Promise<number> {
     const agents = (flagString(parsed, "agents") ?? "claude,codex")
       .split(",")
       .map((name) => resolveAgent(name.trim(), custom));
-    const only = flagString(parsed, "only")?.split(",");
-    let tasks = store.loadTasks().filter((t) => t.validation?.failToPass);
-    if (only)
-      tasks = tasks.filter((t) => only.some((id) => t.id.startsWith(id)));
-    // --rotate walks through all tasks over successive days; without it
-    // the first tasks are used.
-    tasks = parsed.flags.has("rotate")
-      ? rotate(tasks, flagNumber(parsed, "tasks", 5), new Date())
-      : tasks.slice(0, flagNumber(parsed, "tasks", 5));
-    if (tasks.length === 0) {
-      log("No gradable tasks. Run `homefield mine` first.");
-      return 1;
-    }
     const mode = flagString(parsed, "mode") ?? "spec";
     if (mode !== "spec" && mode !== "blind") {
       log(`--mode must be "spec" or "blind", got "${mode}"`);
       return 2;
     }
-    let items = plan(tasks, agents, flagNumber(parsed, "trials", 1));
-    if (parsed.flags.has("next-trial")) {
-      // A scheduled run repeats tasks: give each run the next free trial number.
-      const recordedRuns = store.loadRuns();
-      for (const item of items) {
-        item.trial = nextTrial(
-          recordedRuns,
-          item.task.id,
-          item.agent.name,
-          mode,
-        );
-      }
+    const trials = flagCount(parsed, "trials", 1);
+    const jobs = Math.min(8, flagCount(parsed, "jobs", 1));
+    const agentTimeoutMs =
+      flagNumber(parsed, "agent-timeout", 1200, { min: 1 }) * 1000;
+    const tasks = selectTasks(store.loadTasks(), {
+      count: flagCount(parsed, "tasks", 5),
+      now: new Date(),
+      only: flagString(parsed, "only")?.split(","),
+      rotate: parsed.flags.has("rotate"),
+    });
+    if (tasks.length === 0) {
+      log("No gradable tasks. Run `homefield mine` first.");
+      return 1;
     }
-    if (parsed.flags.has("resume")) {
-      // Continue an interrupted batch: skip what the log already holds.
-      const recorded = new Set(
-        store
-          .loadRuns()
-          .map((r) => `${r.task} ${r.agent} ${r.trial} ${r.mode ?? "blind"}`),
-      );
-      items = items.filter(
-        (i) => !recorded.has(`${i.task.id} ${i.agent.name} ${i.trial} ${mode}`),
-      );
-    }
+    const items = selectRuns(tasks, agents, store.loadRuns(), {
+      mode,
+      nextTrial: parsed.flags.has("next-trial"),
+      resume: parsed.flags.has("resume"),
+      trials,
+    });
     log(
-      `${items.length} runs to do: ${tasks.length} tasks x ${agents.length} agents x ${flagNumber(parsed, "trials", 1)} trials`,
+      `${items.length} runs to do: ${tasks.length} tasks x ${agents.length} agents x ${trials} trials`,
     );
     if (items.length > 0) {
       log(
@@ -571,14 +623,25 @@ async function main(): Promise<number> {
     let done = 0;
     const queue = [...items];
     const worker = async () => {
-      for (let item = queue.shift(); item; item = queue.shift()) {
-        const record = await execute(item, config, store, {
-          agentTimeoutMs: flagNumber(parsed, "agent-timeout", 1200) * 1000,
-          keepSandbox: parsed.flags.has("keep"),
-          mode,
-          repo,
-          testTimeoutMs: timeoutMs,
-        });
+      for (;;) {
+        // After an interrupt nothing new starts and nothing is recorded: a
+        // run that was cut off is not a result.
+        if (isShuttingDown()) return;
+        const item = queue.shift();
+        if (!item) return;
+        let record: RunRecord;
+        try {
+          record = await execute(item, config, store, {
+            agentTimeoutMs,
+            keepSandbox: parsed.flags.has("keep"),
+            mode,
+            repo,
+            testTimeoutMs: timeoutMs,
+          });
+        } catch (error) {
+          if (error instanceof Interrupted) return;
+          throw error;
+        }
         store.appendRun(record);
         done += 1;
         const cost =
@@ -591,8 +654,8 @@ async function main(): Promise<number> {
       }
     };
     // One job by default: agent sessions are heavy, and parallel runs share rate limits.
-    const jobs = Math.max(1, Math.min(8, flagNumber(parsed, "jobs", 1)));
     await Promise.all(Array.from({ length: jobs }, worker));
+    if (isShuttingDown()) return 130;
     log(`results     ${store.dir}`);
     return 0;
   }
@@ -622,7 +685,7 @@ async function main(): Promise<number> {
   }
 
   if (command === "drift") {
-    const windowDays = flagNumber(parsed, "window-days", 7);
+    const windowDays = flagCount(parsed, "window-days", 7);
     // One mode at a time: a blind batch after spec batches is not a regression.
     const driftMode = flagString(parsed, "mode") ?? "spec";
     const sameMode = store
@@ -630,8 +693,8 @@ async function main(): Promise<number> {
       .filter((r) => (r.mode ?? "blind") === driftMode);
     const rows = drift(sameMode, {
       alpha: flagNumber(parsed, "alpha", 0.05),
-      baselineDays: flagNumber(parsed, "baseline-days", 28),
-      minRuns: flagNumber(parsed, "min-runs", 5),
+      baselineDays: flagCount(parsed, "baseline-days", 28),
+      minRuns: flagCount(parsed, "min-runs", 5),
       now: new Date(),
       windowDays,
     });

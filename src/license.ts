@@ -92,6 +92,18 @@ export function storeLicense(key: string): string {
   return path;
 }
 
+/**
+ * The license as a scheduled job will see it: the stored file only. A job
+ * started by launchd or cron does not inherit HOMEFIELD_LICENSE.
+ */
+export function installedLicense(now: Date = new Date()): LicenseCheck {
+  const path = licensePath();
+  if (!existsSync(path)) {
+    return { ok: false, reason: "no license is installed" };
+  }
+  return checkLicense(readFileSync(path, "utf8"), now);
+}
+
 export function currentLicense(now: Date = new Date()): LicenseCheck {
   const key = readStoredLicense();
   if (key === undefined)

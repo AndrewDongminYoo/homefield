@@ -198,6 +198,11 @@ function xml(value: string): string {
 
 export const LAUNCHD_LABEL = "dev.homefield.nightly";
 
+/** Where the launchd job of an account lives. */
+export function launchAgentPath(home: string): string {
+  return join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
+}
+
 /** A launchd job that runs `homefield nightly` once a day. */
 export function launchdPlist(options: {
   cli: string;

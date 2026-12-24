@@ -6,7 +6,7 @@ import {
   parseOutput,
 } from "./agents.ts";
 import { makeClassifier, specPrompt } from "./classify.ts";
-import { run, shell, tail } from "./proc.ts";
+import { isShuttingDown, run, shell, tail } from "./proc.ts";
 import {
   compareTrees,
   createGradingDir,
@@ -65,6 +65,13 @@ export interface ExecuteOptions {
 }
 
 const NO_DIFF = { added: 0, deleted: 0, files: 0 };
+
+/** Thrown when the program was told to stop while a run was under way. */
+export class Interrupted extends Error {
+  constructor() {
+    super("interrupted");
+  }
+}
 
 export async function execute(
   item: RunPlanItem,
@@ -150,6 +157,7 @@ export async function execute(
       input: agent.promptVia === "stdin" ? prompt : undefined,
       timeoutMs: options.agentTimeoutMs,
     });
+    if (isShuttingDown()) throw new Interrupted();
     const { error, ...usage } = parseOutput(agent, agentRun.stdout);
     if (usage.models.length === 0) {
       const fallback =
@@ -207,6 +215,12 @@ export async function execute(
       grading.dir,
       options.testTimeoutMs,
     );
+    if (isShuttingDown()) throw new Interrupted();
+    if (tests.exit === null && !tests.timedOut) {
+      // The test process was killed from outside, for example for memory.
+      // That is no verdict on the change.
+      return finish("grade-error", null, tests.output);
+    }
     if (tests.setupFailed || tests.timedOut) {
       // Was it the change or the harness? Run the same steps on the starting
       // tree. If they complete there, the change broke setup or made the
@@ -240,6 +254,10 @@ export async function execute(
       tests.output,
     );
   } catch (error) {
+    // A run that was cut off by an interrupt has no result at all.
+    if (error instanceof Interrupted || isShuttingDown()) {
+      throw new Interrupted();
+    }
     // One broken run must not lose the batch or the cost already spent on it.
     return finish(
       "grade-error",

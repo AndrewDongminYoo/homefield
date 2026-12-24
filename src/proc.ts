@@ -26,6 +26,17 @@ const liveGroups = new Set<number>();
 /** Set when shutdown begins. No new child is started after that. */
 let shuttingDown = false;
 
+export function isShuttingDown(): boolean {
+  return shuttingDown;
+}
+
+/** Stop every child at once. For a second interrupt, when waiting is over. */
+export function killAllNow(): void {
+  shuttingDown = true;
+  signalAll("SIGKILL");
+  liveGroups.clear();
+}
+
 function signalAll(signal: NodeJS.Signals): void {
   for (const pid of liveGroups) {
     try {

@@ -112,6 +112,10 @@ Each session is billed by the agent's vendor to your subscription or API account
 In the first measurements one session of a flagship model cost about one US dollar at list price, and a hard task up to four.
 Use `--tasks`, `--trials` and `--agent-timeout` to bound it.
 
+A flag that a command does not know is an error, and a count must be a whole number of 1 or more.
+A mistyped `--agent` therefore stops the command and does not start runs with the defaults.
+Ctrl-C, a closed terminal and `kill` stop the agents, remove the temporary directories and record nothing for the runs that were cut off; a second Ctrl-C does not wait.
+
 Common flags:
 
 - `--repo <dir>`: the repository to benchmark; the default is the current directory.
@@ -121,7 +125,7 @@ Common flags:
 
 `mine` flags: `--scan <n>` commits to read (default 400), `--limit <n>` tasks to keep (default 20), `--max-lines <n>` largest source change (default 400), `--max-checks <n>` commits to validate at most, `--revalidate` to check stored tasks again.
 
-`run` flags: `--agents a,b`, `--mode spec|blind` (default `spec`), `--tasks <n>` (default 5), `--trials <n>` (default 1), `--only <id,id>`, `--jobs <n>` parallel runs (default 1), `--resume` to skip runs that are already recorded, `--agent-timeout <seconds>` (default 1200), `--keep` to leave the sandboxes in place.
+`run` flags: `--agents a,b`, `--mode spec|blind` (default `spec`), `--tasks <n>` (default 5), `--trials <n>` (default 1), `--only <id,id>`, `--jobs <n>` parallel runs (default 1), `--resume` to skip runs that already have a verdict (a run that ended in a harness error or was interrupted is done again), `--agent-timeout <seconds>` (default 1200), `--keep` to leave the sandboxes in place.
 
 `report` flags: `--out <file>`, `--open`, `--window-days <n>`, `--repos a,b,c` to combine several repositories in one report.
 
