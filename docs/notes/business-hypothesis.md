@@ -85,19 +85,18 @@ Test them in this order, cheapest first.
   `scripts/issue-license.ts` issues a key; the signing key is kept outside the repository.
 - No payment flow, no hosted service, no customer.
 
-## Open decision: how the Team code is licensed
+## Decision, 2026-12-25: the Team code stays Apache-2.0
 
-The whole repository is Apache-2.0 today.
+The whole repository is Apache-2.0, and it stays that way.
+The key is sold as the supported way to run the Team features.
 Under that license anyone may remove the license check, so the key is a convenience for honest buyers and not a technical barrier.
-Two options, to decide before the repository is published:
 
-1. Keep everything Apache-2.0 and sell the key as the supported way to run Team features.
-   Simple, friendly to adoption, and weak against a buyer who does not want to pay.
-1. Move `src/team.ts` and `src/license.ts` into a separate package under a commercial or source-available license before publishing.
-   Stronger, and it needs a license text that a lawyer has read.
+The option that was not taken: move `src/team.ts` and `src/license.ts` into a separate package under a commercial or source-available license.
+It is stronger, and it needs a license text that a lawyer has read.
+Versions 0.1.0 to 0.1.2 are published under Apache-2.0 with the Team code, and a later change of license does not take those copies back.
 
-The recommendation is option 1 for the first release.
-The measured risk for this kind of tool is that nobody uses it, not that users avoid paying.
+The reason for the decision: the measured risk for this kind of tool is that nobody uses it, not that users avoid paying.
+Look at the decision again when a buyer asks for the Team features.
 
 ## Next steps
 

@@ -108,3 +108,15 @@ Count what the hypothesis file asks for:
   From a clean install of it, `homefield doctor | head -2` exits with 0 and writes nothing to standard error; the same command from `homefield@0.1.1` stops with `write EPIPE`.
 - Not changed: `examples/first-run/report.html` is the output of the first run and keeps the earlier column name "Fisher exact".
 - Not verified: repositories that use LFS or other filter drivers, and a repository with `core.fsmonitor=true`.
+
+## Progress, 2026-12-25, after 0.1.2
+
+- Done: `homefield@0.1.2` is on the npm registry with provenance, published by the workflow from the tag `v0.1.2`.
+  A clean install from the registry runs `homefield doctor | head -2` with exit status 0.
+- Decided: the Team code stays Apache-2.0.
+  The reason is in `docs/notes/business-hypothesis.md`.
+  This closes step 1 of "Before publishing".
+- Done: the drafts in `docs/launch/` are reviewed against `docs/notes/first-runs.md` and the README of 0.1.2.
+- Next: post the GeekNews text first, and the Show HN text on a weekday at about 22:00 Korean time, which is the morning on the east coast of the United States.
+  This order replaces "Post the Show HN text first" in the section "Announce".
+- Not done: the landing page is not deployed.
