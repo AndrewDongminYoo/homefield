@@ -11,7 +11,7 @@ import {
   PRESETS,
   resolveAgent,
 } from "../src/agents.ts";
-import { namesPath, patchStats } from "../src/patch.ts";
+import { namesPath, patchStats, scrubPaths } from "../src/patch.ts";
 import { fold } from "../src/sandbox.ts";
 import { parseArgs } from "../src/args.ts";
 import { buildPrompt, makeClassifier } from "../src/classify.ts";
@@ -343,6 +343,25 @@ test("the memo recommends a switch only when the paired test supports it", () =>
   assert.match(
     renderMemo({ ...base, runs: [make("solo", "t1", true)] }),
     /not enough runs/,
+  );
+});
+
+test("scrubPaths hides the home directory and the sandbox directory", () => {
+  const text =
+    'File "/Users/someone/.local/lib/x.py", line 3\n/private/var/folders/3d/abc_1/T/homefield-Ab12Cd/repo/tests/test_a.py:9\n/tmp/homefield-grade-Zz9/repo/a.js';
+  assert.equal(
+    scrubPaths(text, "/Users/someone"),
+    'File "~/.local/lib/x.py", line 3\n<tmp>/repo/tests/test_a.py:9\n<tmp>/repo/a.js',
+  );
+  assert.equal(scrubPaths("nothing to hide", "/"), "nothing to hide");
+  assert.equal(
+    scrubPaths(
+      "/private/var/folders/3d/abc_1/T/pytest-of-someone/pytest-4/x and /private/var/folders/3d/abc_1...",
+      "/Users/someone",
+      "someone",
+    ),
+    // The dots of a shortened path go with it.
+    "<tmp>/pytest-of-user/pytest-4/x and <tmp>",
   );
 });
 

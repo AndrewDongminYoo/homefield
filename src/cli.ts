@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { renderHtml, renderMarkdown, renderMemo } from "./report.ts";
 import { drift, estimateCost } from "./stats.ts";
@@ -31,7 +31,7 @@ import {
 } from "./mine.ts";
 import { agentVersion, parseClaude, PRESETS, resolveAgent } from "./agents.ts";
 import { makeClassifier } from "./classify.ts";
-import { namesPath, patchStats } from "./patch.ts";
+import { namesPath, patchStats, scrubPaths } from "./patch.ts";
 import { killAllChildren, run } from "./proc.ts";
 import { disposeAllSandboxes } from "./sandbox.ts";
 import { execute, plan } from "./runner.ts";
@@ -114,6 +114,11 @@ async function report(
           record.usage.wallMs = parsed.wallMs;
         }
       }
+      record.testTail = scrubPaths(
+        record.testTail,
+        homedir(),
+        userInfo().username,
+      );
       runs.push(record);
       const patch = store.readPatch(record);
       if (patch !== undefined) {

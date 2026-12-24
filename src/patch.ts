@@ -43,3 +43,27 @@ export function namesPath(text: string, path: string): boolean {
     from = at + 1;
   }
 }
+
+/**
+ * Take machine-specific paths out of text that goes into a report: the home
+ * directory becomes `~` and a temporary sandbox directory becomes `<tmp>`.
+ * A report is made to be shared, and test output is full of such paths.
+ */
+export function scrubPaths(text: string, home: string, user = ""): string {
+  let out = text;
+  if (home.length > 1) out = out.replaceAll(home, "~");
+  out = out
+    .replace(
+      /(?:\/private)?\/var\/folders\/[^/\s]+\/[^/\s]+\/T\/homefield-[^/\s]+/g,
+      "<tmp>",
+    )
+    .replace(/(?:\/private)?\/tmp\/homefield-[^/\s]+/g, "<tmp>")
+    // Any other per-user temporary directory, also when a tool cut it short.
+    .replace(
+      /(?:\/private)?\/var\/folders\/[^/\s]+\/[^/\s]+(?:\/T)?/g,
+      "<tmp>",
+    );
+  // Tools such as pytest name their directories after the account.
+  if (user.length > 2) out = out.replaceAll(`-of-${user}`, "-of-user");
+  return out;
+}
