@@ -307,6 +307,25 @@ test("schedule counts only an installed license and creates the job directory", 
   assert.match(plist, /<string>nightly<\/string>/);
 });
 
+test("git variables of the calling process do not choose the repository", async () => {
+  // A git hook, `rebase --exec` or a `!` alias starts its command with these
+  // variables set. They name another repository than `--repo`.
+  const other = mkdtempSync(join(tmpdir(), "homefield-cli-other-"));
+  try {
+    execFileSync("git", ["init", "-q", "-b", "main", other]);
+    const clean = await cli(["mine", "--repo", repo]);
+    assert.equal(clean.code, 0, clean.stderr);
+    const inherited = await cli(["mine", "--repo", repo], undefined, "SIGINT", {
+      GIT_DIR: join(other, ".git"),
+      GIT_WORK_TREE: other,
+    });
+    assert.equal(inherited.code, 0, inherited.stderr);
+    assert.equal(inherited.stdout, clean.stdout);
+  } finally {
+    rmSync(other, { force: true, recursive: true });
+  }
+});
+
 test("a reader that closes the pipe early does not crash the program", () => {
   const result = spawnSync(
     "/bin/sh",

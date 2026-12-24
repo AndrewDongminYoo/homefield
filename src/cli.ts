@@ -38,7 +38,7 @@ import { agentVersion, parseClaude, PRESETS, resolveAgent } from "./agents.ts";
 import { makeClassifier } from "./classify.ts";
 import { namesPath, patchStats, scrubPaths } from "./patch.ts";
 import { isShuttingDown, killAllChildren, killAllNow, run } from "./proc.ts";
-import { disposeAllSandboxes } from "./sandbox.ts";
+import { disposeAllSandboxes, dropRepositoryVariables } from "./sandbox.ts";
 import { execute, Interrupted } from "./runner.ts";
 import { mineDecision, selectRuns, selectTasks } from "./select.ts";
 import { defaultDataDir, Store } from "./store.ts";
@@ -395,6 +395,10 @@ function ignoreClosedPipe(): void {
 async function main(): Promise<number> {
   ignoreClosedPipe();
   installInterruptHandler();
+  // Started from a git hook or from `git rebase --exec`, the program inherits
+  // variables that name the repository of that git process. `--repo` and the
+  // current directory choose the repository here, for every child process.
+  dropRepositoryVariables(process.env);
   const [command, ...rest] = process.argv.slice(2);
   const parsed = parseArgs(rest, [
     "revalidate",

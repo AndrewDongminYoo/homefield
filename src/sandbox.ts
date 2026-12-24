@@ -22,7 +22,7 @@ import type { ChangedFile, RepoConfig, Task } from "./types.ts";
 //   trusted.git/  a git directory that only the harness uses. The agent never
 //                 learns its path from the harness, and the harness never
 //                 reads configuration from repo/.git.
-//   archive.tar   a temporary file while the checkout is created.
+//   checkout.index  a temporary file while the checkout is created.
 //
 // Grading happens in a second private directory that is created after the
 // agent stopped, so a process that the agent left behind cannot have it open.
@@ -38,10 +38,52 @@ const GIT_IDENTITY = [
   "core.hooksPath=/dev/null",
 ];
 
-/** No user or system git configuration: no filter drivers, hooks or aliases. */
+/**
+ * Variables that tie git to one repository. Git sets them for hooks, for
+ * `rebase --exec` and for `!` aliases, and a process started from there
+ * inherits them. With `GIT_DIR` set, git ignores the directory it runs in.
+ *
+ * The list is the output of `git rev-parse --local-env-vars` and the ref
+ * namespace, without the variables that carry configuration
+ * (`GIT_CONFIG_COUNT` and its pairs, `GIT_CONFIG_PARAMETERS`): a container
+ * or a CI job has no other way to pass `safe.directory` or a credential
+ * rewrite.
+ */
+const REPOSITORY_VARIABLES = new Set([
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_DIR",
+  "GIT_GRAFT_FILE",
+  "GIT_IMPLICIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_NAMESPACE",
+  "GIT_NO_REPLACE_OBJECTS",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_PREFIX",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_SHALLOW_FILE",
+  "GIT_WORK_TREE",
+]);
+
+/**
+ * Remove the variables that would send git to the repository of the process
+ * that started homefield. Changes `env` and returns it.
+ */
+export function dropRepositoryVariables(
+  env: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  for (const name of REPOSITORY_VARIABLES) delete env[name];
+  return env;
+}
+
+/**
+ * No user or system git configuration: no filter drivers, hooks or aliases.
+ * No inherited repository either: harness git must act on the repository
+ * that its arguments name and on nothing else.
+ */
 function trustedEnv(): NodeJS.ProcessEnv {
   return {
-    ...process.env,
+    ...dropRepositoryVariables({ ...process.env }),
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     // A replace ref would make git answer for one object with another.
@@ -176,19 +218,43 @@ async function extractTree(
   dir: string,
   scratch: string,
 ): Promise<void> {
-  // The archive goes through a file, so that a failure of `git archive` is
-  // seen and not hidden behind the exit status of `tar`.
-  const archive = join(scratch, "archive.tar");
+  // The tree goes through a private index and not through `git archive`,
+  // which leaves out `export-ignore` paths and rewrites `export-subst` files.
+  // The repository's own index is not read or written.
+  const index = join(scratch, "checkout.index");
+  const env = { ...trustedEnv(), GIT_INDEX_FILE: index };
+  const args = [
+    ...gitArgs,
+    "--work-tree",
+    dir,
+    // The repository's own configuration must not start anything here: no
+    // `post-index-change` hook, and no file system monitor, which would
+    // serve the repository while it watches this directory.
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
+    // A link in the tree is a link in the checkout, also for a repository
+    // that was created on a file system without links.
+    "-c",
+    "core.symlinks=true",
+  ];
   try {
     await must(
-      `git archive ${rev}`,
-      run("git", [...gitArgs, "archive", "--format=tar", "-o", archive, rev], {
-        env: trustedEnv(),
+      `git read-tree ${rev}`,
+      run("git", [...args, "read-tree", rev], { env }),
+    );
+    await must(
+      "git checkout-index",
+      // By force: where the file system folds case, two paths that differ
+      // only by case are one file, and the later one stays.
+      run("git", [...args, "checkout-index", "-a", "-f", `--prefix=${dir}/`], {
+        env,
       }),
     );
-    await must("tar", run("tar", ["-xf", archive, "-C", dir]));
   } finally {
-    rmSync(archive, { force: true });
+    rmSync(index, { force: true });
+    rmSync(`${index}.lock`, { force: true });
   }
 }
 
@@ -572,6 +638,9 @@ export function sandboxEnv(
   // These would point tools at the directory or the virtual environment of
   // the session that started homefield.
   for (const name of ["OLDPWD", "VIRTUAL_ENV", ...drop]) delete env[name];
+  // And these would point git at the repository of that session. Identity,
+  // credential and configuration variables stay.
+  dropRepositoryVariables(env);
   // Inside `node --test`, this variable makes a nested `node --test` exit 0
   // even when its tests fail.
   delete env["NODE_TEST_CONTEXT"];
