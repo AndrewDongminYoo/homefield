@@ -128,6 +128,7 @@ export function loadConfig(repo: string): RepoConfig & { ecosystem: string } {
   }
   return {
     agents: file["agents"] as RepoConfig["agents"],
+    prices: file["prices"] as RepoConfig["prices"],
     ecosystem: detected?.ecosystem ?? "custom",
     ignore: (file["ignore"] as string[] | undefined) ?? DEFAULT_IGNORE,
     setup:

@@ -39,6 +39,14 @@ export interface Validation {
 export interface RepoConfig {
   /** Extra agents, keyed by name. Same shape as the built-in presets. */
   agents?: Record<string, AgentSpec>;
+  /**
+   * US dollars per million tokens, keyed by model name. Used only for runs
+   * whose agent printed no cost. `cachedInput` defaults to `input`.
+   */
+  prices?: Record<
+    string,
+    { cachedInput?: number; input: number; output: number }
+  >;
   /** Paths that are neither source nor test: documentation, lockfiles, CI. */
   ignore: string[];
   /** Runs in the sandbox before the agent starts and again before grading. */

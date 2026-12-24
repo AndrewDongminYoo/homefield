@@ -461,7 +461,9 @@ export async function createGradingDir(
 }
 
 function fold(path: string): string {
-  return path.normalize("NFC").toLowerCase();
+  // Upper then lower approximates full case folding: it maps the long s to
+  // "s" and the sharp s to "ss", which a plain toLowerCase leaves alone.
+  return path.normalize("NFD").toUpperCase().toLowerCase().normalize("NFC");
 }
 
 export interface TestRun {

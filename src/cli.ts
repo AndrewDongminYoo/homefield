@@ -2,7 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { renderHtml, renderMarkdown } from "./report.ts";
-import { drift } from "./stats.ts";
+import { drift, estimateCost } from "./stats.ts";
 import { flagNumber, flagString, parseArgs } from "./args.ts";
 import type { Parsed } from "./args.ts";
 import { loadConfig } from "./config.ts";
@@ -68,8 +68,12 @@ async function report(
   const tasks: Task[] = [];
   const sourceLinesByRun: Record<string, number> = {};
   for (const { repo, store } of sources) {
-    const classifier = makeClassifier(loadConfig(repo));
+    const config = loadConfig(repo);
+    const classifier = makeClassifier(config);
     for (const record of store.loadRuns()) {
+      if (record.usage.costUsd === undefined && config.prices) {
+        record.usage.costUsd = estimateCost(record.usage, config.prices);
+      }
       runs.push(record);
       const patch = store.readPatch(record);
       if (patch !== undefined) {

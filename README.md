@@ -138,6 +138,20 @@ To override them, put `homefield.json` at the repository root:
 
 `{files}` is replaced with the test files that the task's commit added or changed.
 
+Some agents print token counts and no cost.
+Give `homefield` your prices, in US dollars per million tokens, and the report computes the cost for those runs:
+
+```json
+{
+  "prices": {
+    "my-model": { "input": 2.0, "cachedInput": 0.2, "output": 10.0 }
+  }
+}
+```
+
+The model name is the one in the report, without the `(configured)` note.
+No prices are built in, because they change and depend on your contract.
+
 ## Watch for regressions
 
 Run a small sample every night and check for drift afterwards.

@@ -1,5 +1,29 @@
 import type { Outcome, RunRecord } from "./types.ts";
 
+/**
+ * The cost of a run from its token counts and a price table, for an agent
+ * that printed no cost. Returns undefined when the model has no price.
+ */
+export function estimateCost(
+  usage: RunRecord["usage"],
+  prices: Record<
+    string,
+    { cachedInput?: number; input: number; output: number }
+  >,
+): number | undefined {
+  const model = usage.models[0]?.replace(/ \(configured\)$/, "");
+  const price = model === undefined ? undefined : prices[model];
+  if (!price || usage.models.length !== 1) return undefined;
+  const cached = usage.cachedInputTokens ?? 0;
+  const fresh = Math.max(0, (usage.inputTokens ?? 0) - cached);
+  return (
+    (fresh * price.input +
+      cached * (price.cachedInput ?? price.input) +
+      (usage.outputTokens ?? 0) * price.output) /
+    1_000_000
+  );
+}
+
 /** Wilson score interval for a proportion, 95% by default. */
 export function wilson(passes: number, n: number, z = 1.96): [number, number] {
   if (n === 0) return [0, 1];
@@ -75,6 +99,8 @@ export interface AgentSummary {
   ci: [number, number];
   /** Runs without a verdict. Not part of `n`. */
   errors: number;
+  /** True when some runs printed no cost, so the cost figures are lower bounds. */
+  costIsLowerBound: boolean;
   costPerPass?: number;
   medianMs?: number;
   /** Share of the reported cost per model, for the runs that carry a breakdown. */
@@ -117,10 +143,10 @@ export function summarize(runs: readonly RunRecord[]): AgentSummary[] {
     const costs = list
       .map((r) => r.usage.costUsd)
       .filter((c) => c !== undefined);
+    // A run that was stopped prints no cost. The sum of the known costs is
+    // then a lower bound, and the report marks it as one.
     const totalCost =
-      costs.length === list.length
-        ? costs.reduce((s, c) => s + c, 0)
-        : undefined;
+      costs.length > 0 ? costs.reduce((s, c) => s + c, 0) : undefined;
     const costByModel = new Map<string, number>();
     for (const r of list) {
       for (const [model, detail] of Object.entries(r.usage.byModel ?? {})) {
@@ -141,6 +167,7 @@ export function summarize(runs: readonly RunRecord[]): AgentSummary[] {
       ci: wilson(passes, list.length),
       errors: all.length - list.length,
       modelCostShare,
+      costIsLowerBound: costs.length > 0 && costs.length < list.length,
       costPerPass:
         totalCost !== undefined && passes > 0 ? totalCost / passes : undefined,
       medianMs: median(list.map((r) => r.agentMs)),

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   drift,
+  estimateCost,
   fisherExact,
   mcnemarExact,
   median,
@@ -74,6 +75,23 @@ test("summarize ranks by pass rate and computes cost per solved task", () => {
   assert.equal(second?.agent, "a");
   assert.equal(second?.costPerPass, 1);
   assert.deepEqual(second?.outcomes, { fail: 1, pass: 1 });
+});
+
+test("estimateCost prices fresh, cached and output tokens", () => {
+  const usage = {
+    cachedInputTokens: 600_000,
+    inputTokens: 1_000_000,
+    models: ["m (configured)"],
+    outputTokens: 100_000,
+  };
+  const prices = { m: { cachedInput: 0.5, input: 2, output: 10 } };
+  // 0.4M fresh at 2, 0.6M cached at 0.5, 0.1M output at 10.
+  assert.ok(Math.abs((estimateCost(usage, prices) ?? 0) - 2.1) < 1e-9);
+  assert.equal(estimateCost(usage, {}), undefined);
+  assert.equal(
+    estimateCost({ ...usage, models: ["a", "b"] }, prices),
+    undefined,
+  );
 });
 
 test("runs without a verdict stay out of the rate", () => {

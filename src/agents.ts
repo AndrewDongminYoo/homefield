@@ -14,8 +14,11 @@ export const PRESETS: Record<string, AgentSpec> = {
     args: [
       "-p",
       "{prompt}",
+      // One event per line as the run goes, so that a run stopped by the
+      // time limit still leaves a transcript.
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
       "--permission-mode",
       "acceptEdits",
       "--allowedTools",
@@ -135,7 +138,17 @@ export function parseClaude(stdout: string): Usage & { error?: string } {
   }
   const list = (Array.isArray(events) ? events : [events]) as Json[];
   const result = list.findLast((e) => e?.["type"] === "result");
-  if (!result) return { error: "no result event in output", models: [] };
+  if (!result) {
+    // A run that was stopped has no summary. The messages still name the model.
+    const seen = new Set<string>();
+    for (const event of list) {
+      const model = (event?.["message"] as Json | undefined)?.["model"];
+      if (event?.["type"] === "assistant" && typeof model === "string") {
+        seen.add(model);
+      }
+    }
+    return { error: "no result event in output", models: [...seen].sort() };
+  }
   const usage = (result["usage"] ?? {}) as Json;
   const modelUsage = (result["modelUsage"] ?? {}) as Record<string, Json>;
   // modelUsage lists every model that served a request, which exposes a fallback.

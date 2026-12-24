@@ -167,7 +167,7 @@ function leaderboard(
           <div class="cinote">95% interval ${pct(lo)} to ${pct(hi)}</div>
         </td>
         <td class="num">${seconds(s.medianMs)}</td>
-        <td class="num">${money(s.costPerPass)}</td>
+        <td class="num">${s.costIsLowerBound && s.costPerPass !== undefined ? "at least " : ""}${money(s.costPerPass)}</td>
         <td class="num">${sizes.has(s.agent) ? `${sizes.get(s.agent)!.toFixed(1)}×` : "n/a"}</td>
         <td class="num">${tokens(s.totalInputTokens)} in<br>${tokens(s.totalOutputTokens)} out</td>
       </tr>`;
@@ -469,7 +469,9 @@ thead th { font: 500 12px/1.3 var(--mono); color: var(--muted); text-transform: 
 .rank { font: 600 26px/1 var(--display); color: var(--muted); width: 1%; }
 .agent { display: block; font: 600 24px/1.1 var(--display); }
 .models, .meta { display: block; color: var(--muted); font: 12.5px/1.45 var(--mono); margin-top: 4px; }
-.rate { min-width: 250px; }
+.rate { min-width: 210px; }
+.board thead th { white-space: normal; }
+.board th, .board td { padding-left: 12px; padding-right: 12px; }
 .ratehead { display: flex; align-items: baseline; gap: 10px; }
 .ratehead strong { font: 600 30px/1 var(--display); font-variant-numeric: tabular-nums; }
 .ratehead span, .cinote { color: var(--muted); font-size: 13px; }
@@ -538,12 +540,17 @@ function modeSection(mode: Mode, input: ReportInput): string {
   const summaries = summarize(runs);
   const pairs = pairwise(runs);
   const agents = summaries.map((s) => s.agent);
-  const pairItems = pairs
-    .map(
-      (p) =>
-        `<li><strong>${esc(p.a)}</strong> vs <strong>${esc(p.b)}</strong>: both solved ${p.bothPass}, only ${esc(p.a)} ${p.onlyA}, only ${esc(p.b)} ${p.onlyB}, neither ${p.bothFail}. Exact McNemar ${pValue(p.p)}.</li>`,
-    )
-    .join("");
+  // A pair that solved exactly the same tasks has nothing to test.
+  const split = pairs.filter((p) => p.onlyA + p.onlyB > 0);
+  const pairItems =
+    pairs.length > 0 && split.length === 0
+      ? `<li>Every agent solved the same tasks, so there is no difference to test.</li>`
+      : split
+          .map(
+            (p) =>
+              `<li><strong>${esc(p.a)}</strong> vs <strong>${esc(p.b)}</strong>: both solved ${p.bothPass}, only ${esc(p.a)} ${p.onlyA}, only ${esc(p.b)} ${p.onlyB}, neither ${p.bothFail}. Exact McNemar ${pValue(p.p)}.</li>`,
+          )
+          .join("");
   return `
   <section>
     <h2>${MODE_TITLE[mode]}</h2>
@@ -679,7 +686,7 @@ export function renderMarkdown(input: ReportInput): string {
       "| --- | --- | --- | --- | --- | --- |",
       ...summaries.map(
         (s) =>
-          `| ${s.agent} | ${s.passes}/${s.n} (${pct(s.rate)}) | ${pct(s.ci[0])} to ${pct(s.ci[1])} | ${seconds(s.medianMs)} | ${money(s.costPerPass)} | ${modelLine(s)} |`,
+          `| ${s.agent} | ${s.passes}/${s.n} (${pct(s.rate)}) | ${pct(s.ci[0])} to ${pct(s.ci[1])} | ${seconds(s.medianMs)} | ${s.costIsLowerBound && s.costPerPass !== undefined ? "at least " : ""}${money(s.costPerPass)} | ${modelLine(s)} |`,
       ),
       "",
     );

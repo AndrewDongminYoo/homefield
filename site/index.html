@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>homefield: benchmark coding agents on your own repository</title>
+    <meta
+      name="description"
+      content="homefield turns your git history into graded tasks and runs Claude Code, Codex and other coding agents on them. See which agent solves your code, at what cost, and whether it got worse."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        /* Layout: a scoreboard page. Left-aligned hero with the real report beside it, then alternating layout families. */
+        --paper: #f3f5f0;
+        --panel: #ffffff;
+        --ink: #15211b;
+        --muted: #56645c;
+        --rule: #d5dcd3;
+        --accent: #2f45c5;
+        --accent-ink: #ffffff;
+        --pass: #1f8554;
+        --fail: #c4443a;
+        --display:
+          "Barlow Condensed", "Arial Narrow", "Helvetica Neue", sans-serif;
+        --body:
+          "IBM Plex Sans", -apple-system, "Segoe UI", "Apple SD Gothic Neo",
+          sans-serif;
+        --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+        --radius: 6px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          color-scheme: dark;
+          --paper: #101613;
+          --panel: #18211c;
+          --ink: #e6ede8;
+          --muted: #9aa9a0;
+          --rule: #2a362f;
+          --accent: #9aa8ff;
+          --accent-ink: #0f1430;
+          --pass: #58c88f;
+          --fail: #f0857b;
+        }
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --paper: #101613;
+        --panel: #18211c;
+        --ink: #e6ede8;
+        --muted: #9aa9a0;
+        --rule: #2a362f;
+        --accent: #9aa8ff;
+        --accent-ink: #0f1430;
+        --pass: #58c88f;
+        --fail: #f0857b;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+      }
+      body {
+        background: var(--paper);
+        color: var(--ink);
+        font: 17px/1.6 var(--body);
+      }
+      a {
+        color: var(--accent);
+      }
+      a:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      .wrap {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+      nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 68px;
+      }
+      .brand {
+        font: 600 17px/1 var(--mono);
+        letter-spacing: 0.03em;
+        color: var(--ink);
+        text-decoration: none;
+      }
+      nav ul {
+        display: flex;
+        gap: 28px;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        font-size: 15px;
+      }
+      nav ul a {
+        color: var(--muted);
+        text-decoration: none;
+      }
+      nav ul a:hover {
+        color: var(--ink);
+      }
+      h1,
+      h2,
+      h3 {
+        font-family: var(--display);
+        font-weight: 600;
+        margin: 0;
+        text-wrap: balance;
+      }
+      h1 {
+        font-size: clamp(42px, 5.6vw, 72px);
+        line-height: 1;
+      }
+      h2 {
+        font-size: clamp(32px, 3.6vw, 46px);
+        line-height: 1.05;
+      }
+      h3 {
+        font-size: 26px;
+        line-height: 1.1;
+      }
+      p {
+        margin: 0;
+      }
+      .lede {
+        font-size: 19px;
+        color: var(--muted);
+        max-width: 46ch;
+      }
+      .hero {
+        display: grid;
+        grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+        gap: 56px;
+        align-items: center;
+        padding: 44px 0 88px;
+      }
+      .hero-copy {
+        display: grid;
+        gap: 24px;
+        justify-items: start;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        align-items: center;
+      }
+      .button {
+        display: inline-block;
+        padding: 13px 22px;
+        border-radius: var(--radius);
+        background: var(--accent);
+        color: var(--accent-ink);
+        font-weight: 600;
+        text-decoration: none;
+        white-space: nowrap;
+        transition: transform 0.15s ease;
+      }
+      .button:active {
+        transform: translateY(1px);
+      }
+      .button.ghost {
+        background: transparent;
+        color: var(--ink);
+        border: 1px solid var(--rule);
+      }
+      .shot {
+        margin: 0;
+        border: 1px solid var(--rule);
+        border-radius: var(--radius);
+        overflow: hidden;
+        background: var(--panel);
+        box-shadow: 0 24px 60px -32px rgba(21, 33, 27, 0.45);
+      }
+      .shot img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      .shot figcaption {
+        padding: 10px 14px;
+        font: 13px/1.4 var(--mono);
+        color: var(--muted);
+        border-top: 1px solid var(--rule);
+      }
+      section {
+        padding: 84px 0;
+        border-top: 1px solid var(--rule);
+      }
+      .stack {
+        display: grid;
+        gap: 18px;
+      }
+      .body {
+        color: var(--muted);
+        max-width: 62ch;
+      }
+
+      /* Questions: one wide statement column beside a narrow answer column. */
+      .questions {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        gap: 56px;
+        align-items: start;
+      }
+      .questions dl {
+        margin: 0;
+        display: grid;
+        gap: 30px;
+      }
+      .questions dt {
+        font: 600 27px/1.15 var(--display);
+      }
+      .questions dd {
+        margin: 6px 0 0;
+        color: var(--muted);
+        max-width: 54ch;
+      }
+
+      /* Pipeline: a horizontal strip of five verbs, each with its real command. */
+      .pipeline {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(250px, 1fr);
+        gap: 14px;
+        overflow-x: auto;
+        scroll-snap-type: x mandatory;
+        padding-bottom: 8px;
+        margin-top: 34px;
+      }
+      .pipeline article {
+        scroll-snap-align: start;
+        background: var(--panel);
+        border: 1px solid var(--rule);
+        border-radius: var(--radius);
+        padding: 20px;
+        display: grid;
+        gap: 10px;
+        align-content: start;
+        min-width: 0;
+      }
+      .pipeline p {
+        font-size: 15px;
+        color: var(--muted);
+      }
+      code,
+      pre {
+        font-family: var(--mono);
+      }
+      .cmd {
+        font-size: 13px;
+        color: var(--accent);
+        overflow-wrap: anywhere;
+      }
+
+      /* Results: a full-width table of measured numbers. */
+      .scroll {
+        overflow-x: auto;
+        background: var(--panel);
+        border: 1px solid var(--rule);
+        border-radius: var(--radius);
+        margin-top: 30px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 16px;
+      }
+      th,
+      td {
+        padding: 14px 18px;
+        text-align: left;
+        vertical-align: top;
+      }
+      thead th {
+        font: 500 12px/1.3 var(--mono);
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        border-bottom: 1px solid var(--rule);
+      }
+      tbody tr + tr > * {
+        border-top: 1px solid var(--rule);
+      }
+      .num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      tbody th {
+        font: 600 22px/1.1 var(--display);
+      }
+      .note {
+        font-size: 14.5px;
+        color: var(--muted);
+        margin-top: 14px;
+        max-width: 80ch;
+      }
+      .finding {
+        margin-top: 34px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 40px;
+      }
+      .finding p {
+        color: var(--muted);
+        margin-top: 8px;
+      }
+
+      /* Limits: two text columns. */
+      .limits {
+        columns: 2 340px;
+        column-gap: 56px;
+        margin: 28px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .limits li {
+        break-inside: avoid;
+        margin-bottom: 22px;
+        color: var(--muted);
+      }
+      .limits strong {
+        display: block;
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      /* Plans: rows, with one that exists today. */
+      .plans {
+        margin-top: 30px;
+        display: grid;
+        gap: 0;
+      }
+      .plan {
+        display: grid;
+        grid-template-columns: 200px minmax(0, 1fr) auto;
+        gap: 28px;
+        padding: 22px 0;
+        align-items: baseline;
+      }
+      .plan + .plan {
+        border-top: 1px solid var(--rule);
+      }
+      .plan p {
+        color: var(--muted);
+      }
+      .state {
+        font: 500 13px/1.4 var(--mono);
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .state.live {
+        color: var(--pass);
+      }
+
+      /* Install: the closing block. */
+      .install {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        gap: 56px;
+        align-items: start;
+      }
+      pre {
+        margin: 0;
+        background: var(--panel);
+        border: 1px solid var(--rule);
+        border-radius: var(--radius);
+        padding: 22px;
+        font-size: 14.5px;
+        line-height: 1.7;
+        overflow-x: auto;
+      }
+      pre .c {
+        color: var(--muted);
+      }
+      footer {
+        border-top: 1px solid var(--rule);
+        padding: 28px 0 56px;
+        color: var(--muted);
+        font-size: 14.5px;
+      }
+
+      @media (max-width: 860px) {
+        .hero,
+        .questions,
+        .install,
+        .finding {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 32px;
+        }
+        .hero {
+          padding: 24px 0 56px;
+        }
+        section {
+          padding: 56px 0;
+        }
+        nav ul {
+          display: none;
+        }
+        .plan {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 6px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .button {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav aria-label="Main">
+        <a class="brand" href="#top">homefield</a>
+        <ul>
+          <li><a href="#how">How it works</a></li>
+          <li><a href="#results">First results</a></li>
+          <li><a href="#limits">Limits</a></li>
+          <li><a href="#install">Install</a></li>
+        </ul>
+      </nav>
+
+      <header class="hero" id="top">
+        <div class="hero-copy">
+          <h1>Benchmark coding agents on your own code.</h1>
+          <p class="lede">
+            homefield turns your git history into graded tasks, runs each agent
+            on them, and scores the result with the tests you already wrote.
+          </p>
+          <div class="actions">
+            <a class="button" href="#install">Install</a>
+            <a class="button ghost" href="#how">See the method</a>
+          </div>
+        </div>
+        <figure class="shot">
+          <img
+            src="report.png"
+            width="1200"
+            height="900"
+            alt="A homefield report: a scoreboard of three coding agents with the share of tasks each one solved, confidence intervals, time and cost."
+          />
+          <figcaption>
+            A real report, from the first run on an open source Python project.
+          </figcaption>
+        </figure>
+      </header>
+    </div>
+
+    <section>
+      <div class="wrap questions">
+        <h2>Three questions a public leaderboard cannot answer</h2>
+        <dl>
+          <div>
+            <dt>Which agent is best on our code?</dt>
+            <dd>
+              A leaderboard measures other people's repositories. Your stack,
+              your conventions and your test suite decide what works for you.
+            </dd>
+          </div>
+          <div>
+            <dt>Did the one we pay for get worse?</dt>
+            <dd>
+              The same tasks, run again every week, turn a feeling into a number
+              with a significance test. A change in the model that answered
+              shows up by name.
+            </dd>
+          </div>
+          <div>
+            <dt>Would a switch pay for itself?</dt>
+            <dd>
+              Time, tokens and cost per solved task, side by side, for every
+              agent you can start from a terminal.
+            </dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="how">
+      <div class="wrap">
+        <div class="stack">
+          <h2>Your merged commits are the benchmark</h2>
+          <p class="body">
+            A commit that changed source and tests together is a task with an
+            answer key. homefield checks that the tests fail before the change
+            and pass after it, then asks each agent to do the same work.
+          </p>
+        </div>
+        <div class="pipeline">
+          <article>
+            <h3>Mine</h3>
+            <p>
+              Find commits whose tests fail on the parent and pass on the
+              commit.
+            </p>
+            <code class="cmd">homefield mine</code>
+          </article>
+          <article>
+            <h3>Run</h3>
+            <p>
+              Start each agent in a copy of the parent commit that holds no
+              history.
+            </p>
+            <code class="cmd">homefield run --agents claude,codex</code>
+          </article>
+          <article>
+            <h3>Grade</h3>
+            <p>
+              Apply the change in a clean directory, restore the original tests,
+              run them.
+            </p>
+            <code class="cmd">automatic after every run</code>
+          </article>
+          <article>
+            <h3>Report</h3>
+            <p>
+              One HTML file: solved share, intervals, cost, and every task side
+              by side.
+            </p>
+            <code class="cmd">homefield report --open</code>
+          </article>
+          <article>
+            <h3>Watch</h3>
+            <p>Exit with status 3 when an agent regressed or changed model.</p>
+            <code class="cmd">homefield drift</code>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="results">
+      <div class="wrap">
+        <div class="stack">
+          <h2>First results, with their limits</h2>
+          <p class="body"><!--RESULTS_INTRO--></p>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Agent</th>
+                <th scope="col" class="num">Solved</th>
+                <th scope="col" class="num">95% interval</th>
+                <th scope="col" class="num">Median time</th>
+                <th scope="col" class="num">Cost per solved task</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!--RESULTS_ROWS-->
+            </tbody>
+          </table>
+        </div>
+        <p class="note"><!--RESULTS_NOTE--></p>
+        <div class="finding">
+          <!--FINDINGS-->
+        </div>
+      </div>
+    </section>
+
+    <section id="limits">
+      <div class="wrap">
+        <h2>What the numbers do not say</h2>
+        <ul class="limits">
+          <li>
+            <strong>Small samples are noisy.</strong>
+            Every rate comes with a 95% interval, and the report does not name a
+            winner when a paired test cannot tell the agents apart.
+          </li>
+          <li>
+            <strong>Public code may be in the training data.</strong>
+            The comparison is most trustworthy on private repositories, which is
+            where it runs: on your machine, with nothing uploaded.
+          </li>
+          <li>
+            <strong>Passing tests is not a merge.</strong>
+            Every patch is saved. Read the ones behind a surprising result.
+          </li>
+          <li>
+            <strong>A commit message is not an issue.</strong>
+            In the default mode the agent sees the failing tests, so the request
+            is exact. A second mode hides them and measures how well an agent
+            infers intent.
+          </li>
+          <li>
+            <strong>Each agent runs with your setup.</strong>
+            Your instruction files, hooks and default model are part of what is
+            measured. That is the agent as you use it.
+          </li>
+          <li>
+            <strong>It is not a jail.</strong>
+            Agents and tests run as your user. For code you do not trust, use a
+            container.
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <h2>Free to run. Paid when a team depends on it.</h2>
+        <div class="plans">
+          <div class="plan">
+            <h3>Core</h3>
+            <p>
+              Mine, run, report and drift for any repository. Apache-2.0, no
+              account, no telemetry.
+            </p>
+            <span class="state live">available now</span>
+          </div>
+          <div class="plan">
+            <h3>Team</h3>
+            <p>
+              Scheduled runs across repositories, shared history, alerts in chat
+              and a comment on the pull request that changes an agent setting.
+            </p>
+            <span class="state">planned</span>
+          </div>
+          <div class="plan">
+            <h3>Audit</h3>
+            <p>
+              A bake-off on your repositories before a renewal, with a written
+              recommendation.
+            </p>
+            <span class="state">planned</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="wrap install">
+        <div class="stack">
+          <h2>Ten minutes to a first scoreboard</h2>
+          <p class="body">
+            Node.js 24 and the agent programs you already use. No runtime
+            dependencies.
+          </p>
+        </div>
+        <pre><code><span class="c"># build</span>
+git clone &lt;repository&gt; homefield
+cd homefield &amp;&amp; pnpm install &amp;&amp; pnpm build
+
+<span class="c"># check the agents, then benchmark a project</span>
+node dist/cli.js doctor
+node dist/cli.js mine   --repo ~/code/my-project
+node dist/cli.js run    --repo ~/code/my-project --agents claude,codex
+node dist/cli.js report --repo ~/code/my-project --open</code></pre>
+      </div>
+    </section>
+
+    <div class="wrap">
+      <footer>homefield is open source under the Apache-2.0 license.</footer>
+    </div>
+  </body>
+</html>
