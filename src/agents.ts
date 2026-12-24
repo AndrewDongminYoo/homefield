@@ -173,7 +173,9 @@ export function parseClaude(stdout: string): Usage & { error?: string } {
     inputTokens: (num(usage["input_tokens"]) ?? 0) + cacheRead + cacheCreate,
     models,
     outputTokens: num(usage["output_tokens"]),
+    modelMs: num(result["duration_api_ms"]),
     turns: num(result["num_turns"]),
+    wallMs: num(result["duration_ms"]),
   };
 }
 

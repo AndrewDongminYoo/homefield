@@ -103,6 +103,8 @@ export interface AgentSummary {
   costIsLowerBound: boolean;
   costPerPass?: number;
   medianMs?: number;
+  /** Share of the run time spent waiting for the model, where the agent reports it. */
+  modelTimeShare?: number;
   /** Share of the reported cost per model, for the runs that carry a breakdown. */
   modelCostShare: Record<string, number>;
   models: string[];
@@ -130,6 +132,17 @@ const ERRORS: ReadonlySet<Outcome> = new Set([
 
 export function isGraded(run: Pick<RunRecord, "outcome">): boolean {
   return !ERRORS.has(run.outcome);
+}
+
+function modelTimeShare(runs: readonly RunRecord[]): number | undefined {
+  let model = 0;
+  let wall = 0;
+  for (const r of runs) {
+    if (r.usage.modelMs === undefined || !r.usage.wallMs) continue;
+    model += r.usage.modelMs;
+    wall += r.usage.wallMs;
+  }
+  return wall > 0 ? Math.min(1, model / wall) : undefined;
 }
 
 export function summarize(runs: readonly RunRecord[]): AgentSummary[] {
@@ -171,6 +184,7 @@ export function summarize(runs: readonly RunRecord[]): AgentSummary[] {
       costPerPass:
         totalCost !== undefined && passes > 0 ? totalCost / passes : undefined,
       medianMs: median(list.map((r) => r.agentMs)),
+      modelTimeShare: modelTimeShare(list),
       models: [...new Set(list.flatMap((r) => r.usage.models))].sort(),
       n: list.length,
       outcomes,

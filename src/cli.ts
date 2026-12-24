@@ -12,7 +12,7 @@ import {
   isFinal,
   validateTask,
 } from "./mine.ts";
-import { agentVersion, PRESETS, resolveAgent } from "./agents.ts";
+import { agentVersion, parseClaude, PRESETS, resolveAgent } from "./agents.ts";
 import { makeClassifier } from "./classify.ts";
 import { namesPath, patchStats } from "./patch.ts";
 import { killAllChildren, run } from "./proc.ts";
@@ -77,6 +77,17 @@ async function report(
       const transcript = store.readTranscript(record);
       if (transcript !== undefined) {
         record.readOriginal = namesPath(transcript, repo);
+        // Older records lack the timing split; the transcript still has it.
+        if (
+          record.usage.wallMs === undefined &&
+          record.agentVersion.includes("Claude Code")
+        ) {
+          const parsed = parseClaude(
+            transcript.split("\n--- stderr ---")[0] ?? "",
+          );
+          record.usage.modelMs = parsed.modelMs;
+          record.usage.wallMs = parsed.wallMs;
+        }
       }
       runs.push(record);
       const patch = store.readPatch(record);

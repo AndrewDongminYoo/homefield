@@ -68,6 +68,17 @@ The subject does not contain that sentence, so no agent can pass it blind.
 - **Printed cost of all Claude Code runs in this note: 42.44 US dollars at list price**, for 55 graded runs of which 34 were Claude Code runs.
   Codex prints token counts and no cost.
 
+## Follow-up on the stopped runs
+
+The two tasks on which Claude Code (Opus) hit the 10 minute limit were run again, outside the main data, with a 20 minute limit.
+Both passed, in 5m 19s and 7m 32s.
+The stopped runs were therefore not tasks that the agent cannot solve; the outcome varies from run to run and depends on the limit.
+
+In the slower of the two, the agent's own summary reports 449 seconds for the run and 93 seconds of waiting for the model.
+Over the 23 Claude Code runs that printed a summary, the model accounts for 63% of the run time.
+The rest went to tools, tests, hooks and startup.
+The report now shows this share under the median time.
+
 ## Limits of this data
 
 - One trial per task. A second trial of the same task can end differently.

@@ -166,7 +166,7 @@ function leaderboard(
           </div>
           <div class="cinote">95% interval ${pct(lo)} to ${pct(hi)}</div>
         </td>
-        <td class="num">${seconds(s.medianMs)}</td>
+        <td class="num">${seconds(s.medianMs)}${s.modelTimeShare === undefined ? "" : `<br><span class="sub">${pct(s.modelTimeShare)} in the model</span>`}</td>
         <td class="num">${s.costIsLowerBound && s.costPerPass !== undefined ? "at least " : ""}${money(s.costPerPass)}</td>
         <td class="num">${sizes.has(s.agent) ? `${sizes.get(s.agent)!.toFixed(1)}×` : "n/a"}</td>
         <td class="num">${tokens(s.totalInputTokens)} in<br>${tokens(s.totalOutputTokens)} out</td>
@@ -458,6 +458,7 @@ h2 { font: 600 28px/1.1 var(--display); margin: 0 0 6px; text-wrap: balance; }
 h3 { font: 600 20px/1.2 var(--display); margin: 10px 0 0; }
 tr.group th { font: 600 13px/1.3 var(--mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--accent); background: var(--paper); padding-top: 9px; padding-bottom: 9px; }
 .flag { color: var(--warn); font-weight: 600; }
+.sub { color: var(--muted); font-size: 12.5px; }
 .failures .meta { white-space: normal; overflow-wrap: anywhere; }
 .verdict { font-size: 19px; max-width: 62ch; margin: 0; }
 .facts { display: flex; flex-wrap: wrap; gap: 8px 22px; color: var(--muted); font: 13px/1.4 var(--mono); margin: 0; padding: 0; list-style: none; }
@@ -672,6 +673,7 @@ export function renderHtml(input: ReportInput): string {
       <li>Passing the original tests does not prove the change is what a reviewer would merge. Read the saved patches before you decide.</li>
       <li>Each agent ran with the owner's own configuration: instruction files, hooks, skills and default model. The result describes the agent as it is used here.</li>
       <li>The checkout holds no history, but the original repository is on the same machine. A run marked <b class="flag">read original</b> named its path, for example through a rule in your own agent setup that looks up project notes. Such a run may have seen the answer; judge it from its transcript.</li>
+      <li>Under the median time, the share in the model is the part of the run that the agent spent waiting for model responses. The rest went to tools, tests, hooks and startup, which depend on your setup more than on the vendor.</li>
       <li>A run that ended without a verdict, such as a usage limit or a broken setup, is shown but left out of every rate.</li>
       <li>Intervals treat every run as independent. Repeated trials of one task are not, so with several trials the true uncertainty is wider than shown.</li>
       <li>Cost is the figure that the agent itself printed. Agents that print no cost show n/a, and subscription plans do not bill these amounts.</li>

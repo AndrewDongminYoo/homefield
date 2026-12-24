@@ -81,6 +81,12 @@ export interface Usage {
   models: string[];
   outputTokens?: number;
   turns?: number;
+  /**
+   * Milliseconds the agent spent waiting for the model, and its own count of
+   * the whole run. The rest went to tools, hooks and startup.
+   */
+  modelMs?: number;
+  wallMs?: number;
 }
 
 export type Outcome =
