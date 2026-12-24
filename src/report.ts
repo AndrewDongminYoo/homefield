@@ -713,3 +713,117 @@ export function renderMarkdown(input: ReportInput): string {
   }
   return lines.join("\n");
 }
+
+/**
+ * A decision memo in Markdown: the question a team asks before a renewal,
+ * the answer the data supports, and what would change it. It says "no
+ * difference shown" when that is what the numbers say.
+ */
+export function renderMemo(input: ReportInput, current?: string): string {
+  const mode = modesPresent(input.runs)[0] ?? "spec";
+  const runs = input.runs.filter((r) => modeOf(r) === mode);
+  const summaries = summarize(runs);
+  const pairs = pairwise(runs);
+  const tasks = new Set(runs.map((r) => r.task)).size;
+  const days = new Set(runs.map((r) => r.startedAt.slice(0, 10))).size;
+  const incumbent = summaries.find((s) => s.agent === current) ?? summaries[0];
+  const lines = [`# Which coding agent for ${input.repoName}?`, ""];
+  if (!incumbent || summaries.length < 2) {
+    lines.push("There are not enough runs to compare two agents yet.", "");
+    return lines.join("\n");
+  }
+  const rivals = summaries.filter((s) => s.agent !== incumbent.agent);
+  const verdicts = rivals.map((rival) => {
+    const pair = pairs.find(
+      (p) =>
+        (p.a === incumbent.agent && p.b === rival.agent) ||
+        (p.b === incumbent.agent && p.a === rival.agent),
+    );
+    const onlyRival = pair
+      ? pair.a === rival.agent
+        ? pair.onlyA
+        : pair.onlyB
+      : 0;
+    const onlyIncumbent = pair
+      ? pair.a === incumbent.agent
+        ? pair.onlyA
+        : pair.onlyB
+      : 0;
+    const significant = pair !== undefined && pair.p < 0.05;
+    return { onlyIncumbent, onlyRival, pair, rival, significant };
+  });
+  const better = verdicts.find(
+    (v) => v.significant && v.onlyRival > v.onlyIncumbent,
+  );
+  const worse = verdicts.every(
+    (v) => v.significant && v.onlyIncumbent > v.onlyRival,
+  );
+  lines.push("## Answer", "");
+  if (better) {
+    lines.push(
+      `The data favors a switch from ${incumbent.agent} to ${better.rival.agent}: it solved ${better.onlyRival} tasks that ${incumbent.agent} did not, against ${better.onlyIncumbent} the other way (${pValue(better.pair!.p)}).`,
+    );
+  } else if (worse) {
+    lines.push(
+      `The data favors keeping ${incumbent.agent}: it solved more tasks than every alternative, and the gaps are unlikely to be chance.`,
+    );
+  } else {
+    lines.push(
+      `The data shows no difference in solved tasks between ${incumbent.agent} and the alternatives that chance could not explain. A switch is not supported by quality on this code; decide on time, cost and the limits below.`,
+    );
+  }
+  lines.push(
+    "",
+    "## Evidence",
+    "",
+    `${tasks} tasks from the git history of ${input.repoName}, ${runs.filter(isGraded).length} graded runs over ${days} day${days === 1 ? "" : "s"}. In every run the agent had the failing tests of the original commit and had to make them pass.`,
+    "",
+    "| Agent | Solved | 95% interval | Median time | Cost per solved task | Time in the model |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...summaries.map(
+      (s) =>
+        `| ${s.agent}${s.agent === incumbent.agent ? " (current)" : ""} | ${s.passes} of ${s.n} | ${pct(s.ci[0])} to ${pct(s.ci[1])} | ${seconds(s.medianMs)} | ${s.costIsLowerBound && s.costPerPass !== undefined ? "at least " : ""}${money(s.costPerPass)} | ${s.modelTimeShare === undefined ? "n/a" : pct(s.modelTimeShare)} |`,
+    ),
+    "",
+  );
+  for (const v of verdicts) {
+    if (!v.pair) continue;
+    lines.push(
+      `- ${incumbent.agent} and ${v.rival.agent} ran ${v.pair.tasks} tasks in common: ${v.pair.bothPass} solved by both, ${v.onlyIncumbent} only by ${incumbent.agent}, ${v.onlyRival} only by ${v.rival.agent}, ${v.pair.bothFail} by neither (exact McNemar ${pValue(v.pair.p)}).`,
+    );
+  }
+  const stopped = summaries
+    .filter((s) => (s.outcomes.timeout ?? 0) > 0)
+    .map((s) => `${s.agent} ${s.outcomes.timeout}`);
+  const wrong = summaries
+    .filter((s) => (s.outcomes.fail ?? 0) > 0)
+    .map((s) => `${s.agent} ${s.outcomes.fail}`);
+  lines.push(
+    `- Runs stopped by the time limit: ${stopped.length > 0 ? stopped.join(", ") : "none"}. Runs graded as wrong: ${wrong.length > 0 ? wrong.join(", ") : "none"}.`,
+  );
+  const named = runs.filter((r) => r.readOriginal).length;
+  if (named > 0) {
+    lines.push(
+      `- ${named} run${named === 1 ? "" : "s"} named the path of the original repository in the agent output. Check those transcripts before relying on them.`,
+    );
+  }
+  lines.push(
+    "",
+    "## What would change this answer",
+    "",
+    "- More tasks. With this many, only a large gap can be told from chance.",
+    "- A different time limit. Runs that were stopped are counted as not solved.",
+    "- Private code. Public repositories may be in the training data of every model.",
+    "- A change in either agent. Run the same tasks again after each release and compare.",
+    "",
+    "## Before you decide",
+    "",
+    "- Read the saved patches of a few solved tasks from each agent. Passing tests is not the same as a change you would merge.",
+    "- Each agent ran with the configuration of the person who ran it. A second person's setup can give other numbers.",
+    "- Cost is what the agent printed at list price. A subscription does not bill these amounts.",
+    "",
+    `Generated by homefield on ${input.generatedAt.toISOString().slice(0, 10)}.`,
+    "",
+  );
+  return lines.join("\n");
+}

@@ -22,7 +22,7 @@ import {
   DEFAULT_TEST_TARGET_PATTERNS,
 } from "../src/config.ts";
 import { parseNameStatus } from "../src/mine.ts";
-import { failureLine, sizeRatios, verdict } from "../src/report.ts";
+import { failureLine, renderMemo, sizeRatios, verdict } from "../src/report.ts";
 import { plan } from "../src/runner.ts";
 import { pairwise, summarize } from "../src/stats.ts";
 import type { RunRecord, Task } from "../src/types.ts";
@@ -295,6 +295,55 @@ test("detect picks the runner and the test files that fit the project", () => {
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }
+});
+
+test("the memo recommends a switch only when the paired test supports it", () => {
+  const make = (agent: string, task: string, pass: boolean): RunRecord => ({
+    agent,
+    agentMs: 60_000,
+    agentVersion: "1",
+    diff: { added: 1, deleted: 0, files: 1 },
+    finishedAt: "",
+    mode: "spec",
+    outcome: pass ? "pass" : "fail",
+    runId: `${agent}-${task}`,
+    startedAt: "2026-12-24T00:00:00Z",
+    task,
+    testExit: pass ? 0 : 1,
+    testTail: "",
+    trial: 1,
+    usage: { models: [] },
+  });
+  const base = {
+    generatedAt: new Date("2026-12-25T00:00:00Z"),
+    repoName: "api",
+    tasks: [],
+    windowDays: 7,
+  };
+  const close: RunRecord[] = [];
+  const far: RunRecord[] = [];
+  for (let i = 0; i < 12; i += 1) {
+    close.push(make("old", `t${i}`, i !== 0), make("new", `t${i}`, true));
+    far.push(make("old", `t${i}`, i < 2), make("new", `t${i}`, true));
+  }
+  const quiet = renderMemo({ ...base, runs: close }, "old");
+  assert.match(quiet, /no difference in solved tasks/);
+  assert.match(quiet, /\| old \(current\) \| 11 of 12 \|/);
+  assert.doesNotMatch(quiet, /favors a switch/);
+
+  const loud = renderMemo({ ...base, runs: far }, "old");
+  assert.match(
+    loud,
+    /favors a switch from old to new: it solved 10 tasks that old did not, against 0/,
+  );
+
+  const keep = renderMemo({ ...base, runs: far }, "new");
+  assert.match(keep, /favors keeping new/);
+
+  assert.match(
+    renderMemo({ ...base, runs: [make("solo", "t1", true)] }),
+    /not enough runs/,
+  );
 });
 
 test("parseArgs handles the three flag forms", () => {

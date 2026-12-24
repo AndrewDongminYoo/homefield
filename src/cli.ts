@@ -2,7 +2,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { renderHtml, renderMarkdown } from "./report.ts";
+import { renderHtml, renderMarkdown, renderMemo } from "./report.ts";
 import { drift, estimateCost } from "./stats.ts";
 import { flagNumber, flagString, parseArgs } from "./args.ts";
 import type { Parsed } from "./args.ts";
@@ -49,6 +49,7 @@ Usage:
                     [--jobs 1] [--resume]
                                       Run agents on the tasks and grade them.
   homefield report  [--out report.html] [--open] [--repos a,b,c]
+                    [--memo memo.md --current claude]
                                       Write the scoreboard.
   homefield show    <run id>          Print one run with its test output and patch.
   homefield drift   [--window-days 7] [--mode spec]
@@ -141,6 +142,14 @@ async function report(
     tasks,
     windowDays: flagNumber(parsed, "window-days", 7),
   };
+  const memoPath = flagString(parsed, "memo");
+  if (memoPath !== undefined) {
+    const target = resolve(memoPath);
+    writeFileSync(target, renderMemo(input, flagString(parsed, "current")), {
+      mode: 0o600,
+    });
+    log(`memo        ${target}`);
+  }
   process.stdout.write(renderMarkdown(input));
   const fallback =
     sources.length === 1

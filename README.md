@@ -91,6 +91,9 @@ Common flags:
 
 `report` flags: `--out <file>`, `--open`, `--window-days <n>`, `--repos a,b,c` to combine several repositories in one report.
 
+`report --memo memo.md --current claude` also writes a decision memo in Markdown: the answer the data supports for the agent you use now, the evidence, and what would change the answer.
+It recommends a switch only when a paired test supports one.
+
 `drift` flags: `--window-days <n>` (default 7), `--min-runs <n>` (default 5), `--alpha <p>` (default 0.05), `--json`.
 
 ## Agents
