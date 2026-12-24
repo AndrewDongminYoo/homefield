@@ -53,6 +53,13 @@ Node.js 24 or later is required.
 The package has no runtime dependencies.
 
 ```bash
+npm install -g homefield
+homefield doctor
+```
+
+To work on the tool itself, build it from a checkout:
+
+```bash
 git clone https://github.com/AndrewDongminYoo/homefield.git
 cd homefield
 pnpm install

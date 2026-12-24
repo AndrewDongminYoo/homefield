@@ -2,6 +2,24 @@
   "name": "homefield",
   "version": "0.1.0",
   "description": "Benchmark coding agents on your own repository: tasks mined from your git history, graded by the tests you already wrote.",
+  "keywords": [
+    "agent",
+    "benchmark",
+    "claude-code",
+    "cli",
+    "codex",
+    "coding-agent",
+    "evaluation",
+    "git"
+  ],
+  "homepage": "https://github.com/AndrewDongminYoo/homefield#readme",
+  "bugs": {
+    "url": "https://github.com/AndrewDongminYoo/homefield/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AndrewDongminYoo/homefield.git"
+  },
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
@@ -20,6 +38,7 @@
     "build": "tsc -p tsconfig.build.json",
     "check": "pnpm typecheck && pnpm test",
     "dev": "node src/cli.ts",
+    "prepublishOnly": "pnpm check && pnpm build",
     "test": "node --test 'test/*.test.ts'",
     "typecheck": "tsc --noEmit"
   },
