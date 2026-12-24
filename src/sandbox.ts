@@ -477,6 +477,7 @@ export async function createGradingDir(
       ...changedPaths.filter((p) => gone.has(p)),
       ...changedPaths.filter((p) => !gone.has(p)),
     ];
+    const applied: string[] = [];
     for (const path of ordered) {
       const folded = fold(path);
       // The rule from mining decides what is a test, on the path as written.
@@ -484,7 +485,12 @@ export async function createGradingDir(
       // folded path is classified too: a differently cased name would land
       // in the test directory.
       if (classifier.kind(path) === "test") continue;
-      if (caseBlind && classifier.kind(folded) === "test") continue;
+      if (
+        caseBlind &&
+        (classifier.testIgnoringCase(path) ||
+          classifier.testIgnoringCase(folded))
+      )
+        continue;
       // A file or link placed at a test path, or where a test directory
       // belongs, would capture the tests that are written afterwards.
       if (
@@ -492,14 +498,23 @@ export async function createGradingDir(
       )
         continue;
       await materialize(gitArgs, after, path, dir, { insideLinksOnly: true });
+      applied.push(path);
     }
     // The text of a link was checked above. Now check where each of the
     // agent's links really leads, through any other link on the way.
     const realRoot = realpathSync(dir);
-    for (const path of ordered) {
-      const target = join(realRoot, path);
-      if (!lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink())
+    // Only paths that were written above are looked at, and each one is
+    // reached through real directories, never through another link.
+    for (const path of applied) {
+      let target: string;
+      try {
+        target = safeTarget(dir, path);
+      } catch {
         continue;
+      }
+      if (!lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        continue;
+      }
       let resolved: string | undefined;
       try {
         resolved = realpathSync(target);

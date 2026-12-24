@@ -6,15 +6,19 @@ export type Kind = "ignored" | "source" | "test";
 export interface Classifier {
   isTestTarget(path: string): boolean;
   kind(path: string): Kind;
+  /** True when the path is on the test side under case-insensitive matching. */
+  testIgnoringCase(path: string): boolean;
 }
 
 export function makeClassifier(
   config: Pick<RepoConfig, "ignore" | "testPatterns" | "testTargetPatterns">,
 ): Classifier {
   const tests = config.testPatterns.map((p) => new RegExp(p));
+  const testsAnyCase = config.testPatterns.map((p) => new RegExp(p, "i"));
   const targets = config.testTargetPatterns.map((p) => new RegExp(p));
   const ignored = config.ignore.map((p) => new RegExp(p));
   return {
+    testIgnoringCase: (path) => testsAnyCase.some((r) => r.test(path)),
     // A pattern can describe the file name alone or the whole path.
     isTestTarget: (path) =>
       targets.some((r) => r.test(basename(path)) || r.test(path)),
