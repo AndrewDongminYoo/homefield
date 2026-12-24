@@ -191,6 +191,7 @@ export async function execute(
       after,
       change.paths,
       makeClassifier(config),
+      task.testFiles.map((f) => f.path),
     );
     cleanup.push(grading.dispose);
     await overlayTests(options.repo, task.sha, task.testFiles, grading.dir);

@@ -133,12 +133,13 @@ export function run(
 export function runBytes(
   cmd: string,
   args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     execFile(
       cmd,
       [...args],
-      { encoding: "buffer", maxBuffer: 512 * 1024 * 1024 },
+      { encoding: "buffer", env, maxBuffer: 512 * 1024 * 1024 },
       (error, stdout) => (error ? reject(error) : resolve(stdout)),
     );
   });

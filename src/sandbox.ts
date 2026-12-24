@@ -2,6 +2,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -43,6 +44,8 @@ function trustedEnv(): NodeJS.ProcessEnv {
     ...process.env,
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
+    // A replace ref would make git answer for one object with another.
+    GIT_NO_REPLACE_OBJECTS: "1",
   };
 }
 
@@ -54,6 +57,8 @@ export interface Sandbox {
   root: string;
   /** The harness-owned git directory. */
   trusted: string;
+  /** The configuration that `git init` wrote for it, kept in memory. */
+  trustedConfig: string;
 }
 
 /** Private directories that exist right now, so that an interrupt can remove them. */
@@ -90,19 +95,44 @@ async function must(
   return result.stdout;
 }
 
-const TRUSTED_CONFIG =
-  "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n";
-
 /**
- * Put the configuration of the harness-owned git directory back to known
- * contents. The directory is outside the checkout, but it belongs to the same
- * user as the agent, so nothing in it is assumed to be untouched: a filter
- * driver or a hook defined there would run a program.
+ * Put the harness-owned git directory back into a known shape before it is
+ * used. The directory is outside the checkout, but it belongs to the same
+ * user as the agent, so nothing in it is assumed to be untouched.
+ *
+ * Removed: everything that can make git run a program or look for objects
+ * and settings somewhere else. The configuration is rewritten from the copy
+ * that was read when the directory was created, which keeps the settings git
+ * detected for this file system, such as case sensitivity.
  */
-function resetTrustedConfig(trusted: string): void {
-  writeFileSync(join(trusted, "config"), TRUSTED_CONFIG);
-  rmSync(join(trusted, "info", "attributes"), { force: true });
-  rmSync(join(trusted, "hooks"), { force: true, recursive: true });
+function hardenTrusted(
+  sandbox: Pick<Sandbox, "trusted" | "trustedConfig">,
+): void {
+  const trusted = sandbox.trusted;
+  for (const path of [
+    trusted,
+    join(trusted, "objects"),
+    join(trusted, "refs"),
+  ]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat === undefined || stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error("The harness git directory was changed during the run");
+    }
+  }
+  for (const name of [
+    "commondir",
+    "config",
+    "config.worktree",
+    "hooks",
+    "info",
+    "packed-refs",
+    join("objects", "info", "alternates"),
+    join("objects", "info", "http-alternates"),
+    join("refs", "replace"),
+  ]) {
+    rmSync(join(trusted, name), { force: true, recursive: true });
+  }
+  writeFileSync(join(trusted, "config"), sandbox.trustedConfig, { flag: "wx" });
 }
 
 const NO_PROGRAMS = [
@@ -116,9 +146,10 @@ const NO_PROGRAMS = [
 
 /** Run git on the harness-owned git directory with the agent checkout as work tree. */
 function trustedGit(
-  sandbox: Pick<Sandbox, "dir" | "trusted">,
+  sandbox: Pick<Sandbox, "dir" | "trusted" | "trustedConfig">,
   args: readonly string[],
 ) {
+  hardenTrusted(sandbox);
   return run(
     "git",
     [
@@ -130,7 +161,10 @@ function trustedGit(
       ...GIT_IDENTITY,
       ...args,
     ],
-    { env: trustedEnv(), maxBytes: 256 * 1024 * 1024 },
+    {
+      env: { ...trustedEnv(), GIT_COMMON_DIR: sandbox.trusted },
+      maxBytes: 256 * 1024 * 1024,
+    },
   );
 }
 
@@ -182,7 +216,9 @@ export async function createSandbox(
     dispose();
     throw error;
   }
-  return { dir, dispose, root, trusted };
+  // Read once, before any agent runs.
+  const trustedConfig = readFileSync(join(trusted, "config"), "utf8");
+  return { dir, dispose, root, trusted, trustedConfig };
 }
 
 /**
@@ -212,7 +248,12 @@ export async function initAgentRepo(dir: string): Promise<void> {
 
 /** Record the checkout in the harness-owned git directory and return the tree hash. */
 export async function recordTree(sandbox: Sandbox): Promise<string> {
-  resetTrustedConfig(sandbox.trusted);
+  // Every stored object must still match its hash: a tree recorded before the
+  // agent ran is trusted afterwards only by its hash.
+  await must(
+    "git fsck",
+    trustedGit(sandbox, ["fsck", "--no-dangling", "--no-progress"]),
+  );
   await must("git add", trustedGit(sandbox, ["add", "-A"]));
   return (
     await must("git write-tree", trustedGit(sandbox, ["write-tree"]))
@@ -259,6 +300,7 @@ export async function materialize(
   rev: string,
   path: string,
   dir: string,
+  options: { insideLinksOnly?: boolean } = {},
 ): Promise<void> {
   const target = safeTarget(dir, path);
   // Remove first: writing through a symbolic link would change another file.
@@ -278,11 +320,24 @@ export async function materialize(
   const match = /^(\d+) blob ([0-9a-f]+)\t/.exec(listing.stdout);
   if (!match) return;
   const [, mode, blobId] = match as unknown as [string, string, string];
-  const blob = await runBytes("git", [...gitArgs, "cat-file", "blob", blobId]);
-  mkdirSync(dirname(target), { recursive: true });
+  const blob = await runBytes(
+    "git",
+    [...gitArgs, "cat-file", "blob", blobId],
+    trustedEnv(),
+  );
   if (mode === "120000") {
-    symlinkSync(blob.toString("utf8"), target);
+    const link = blob.toString("utf8");
+    // A link from the agent's tree may point only to a place inside the tree.
+    if (
+      options.insideLinksOnly &&
+      (isAbsolute(link) || link.split("/").includes(".."))
+    ) {
+      return;
+    }
+    mkdirSync(dirname(target), { recursive: true });
+    symlinkSync(link, target);
   } else {
+    mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, blob, {
       flag: "wx",
       mode: mode === "100755" ? 0o755 : 0o644,
@@ -316,7 +371,6 @@ export async function compareTrees(
   before: string,
   after: string,
 ): Promise<AgentChange> {
-  resetTrustedConfig(sandbox.trusted);
   const common = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames"];
   const numstat = await must(
     "git diff --numstat",
@@ -363,26 +417,51 @@ export async function createGradingDir(
   after: string,
   changedPaths: readonly string[],
   classifier: Classifier,
+  testPaths: readonly string[] = [],
 ): Promise<{ dir: string; dispose(): void }> {
   const { dispose, root } = privateDir("homefield-grade-");
   const dir = join(root, "repo");
   const gitArgs = ["--git-dir", sandbox.trusted];
-  resetTrustedConfig(sandbox.trusted);
   try {
     mkdirSync(dir);
+    const listing = await must(
+      "git ls-tree",
+      trustedGit(sandbox, ["ls-tree", "-r", "--name-only", "-z", before]),
+    );
+    // The protected set: every test-side path of the starting tree and of the
+    // task. Names are compared after case folding, because the file system
+    // may treat `Tests/` and `tests/` as one directory.
+    const protectedPaths = [
+      ...listing
+        .split("\0")
+        .filter((p) => p !== "" && classifier.kind(p) === "test"),
+      ...testPaths,
+    ].map(fold);
     await extractTree(gitArgs, before, dir, root);
     for (const path of changedPaths) {
-      if (classifier.kind(path) === "test") continue;
-      // A file or link placed where a test directory belongs would capture
-      // the tests that are written afterwards.
-      if (classifier.kind(`${path}/x`) === "test") continue;
-      await materialize(gitArgs, after, path, dir);
+      const folded = fold(path);
+      if (
+        classifier.kind(path) === "test" ||
+        classifier.kind(folded) === "test"
+      )
+        continue;
+      // A file or link placed at a test path, or where a test directory
+      // belongs, would capture the tests that are written afterwards.
+      if (
+        protectedPaths.some((t) => t === folded || t.startsWith(`${folded}/`))
+      )
+        continue;
+      await materialize(gitArgs, after, path, dir, { insideLinksOnly: true });
     }
   } catch (error) {
     dispose();
     throw error;
   }
   return { dir, dispose };
+}
+
+function fold(path: string): string {
+  return path.normalize("NFC").toLowerCase();
 }
 
 export interface TestRun {
