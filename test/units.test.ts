@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  buildArgs,
+  parseClaude,
+  parseCodex,
+  parseOpencode,
+  PRESETS,
+  resolveAgent,
+} from "../src/agents.ts";
+import { patchStats } from "../src/patch.ts";
+import { parseArgs } from "../src/args.ts";
+import { buildPrompt, makeClassifier } from "../src/classify.ts";
+import {
+  DEFAULT_IGNORE,
+  DEFAULT_TEST_PATTERNS,
+  DEFAULT_TEST_TARGET_PATTERNS,
+} from "../src/config.ts";
+import { parseLog } from "../src/mine.ts";
+import { failureLine, sizeRatios, verdict } from "../src/report.ts";
+import { plan } from "../src/runner.ts";
+import { pairwise, summarize } from "../src/stats.ts";
+import type { RunRecord, Task } from "../src/types.ts";
+
+const classifier = makeClassifier({
+  ignore: DEFAULT_IGNORE,
+  testPatterns: DEFAULT_TEST_PATTERNS,
+  testTargetPatterns: DEFAULT_TEST_TARGET_PATTERNS,
+});
+
+test("classifier separates tests, sources and noise", () => {
+  assert.equal(classifier.kind("tests/test_cli.py"), "test");
+  assert.equal(classifier.kind("tests/fixtures/sample.md"), "test");
+  assert.equal(classifier.kind("src/app/widget.test.tsx"), "test");
+  assert.equal(classifier.kind("lib/sorter_test.dart"), "test");
+  assert.equal(classifier.kind("src/toml_tidy/sorter.py"), "source");
+  assert.equal(classifier.kind("pyproject.toml"), "source");
+  assert.equal(classifier.kind("README.md"), "ignored");
+  assert.equal(classifier.kind("uv.lock"), "ignored");
+  assert.equal(classifier.kind(".github/workflows/ci.yml"), "ignored");
+});
+
+test("only runnable test files become test targets", () => {
+  assert.equal(classifier.isTestTarget("tests/test_cli.py"), true);
+  assert.equal(classifier.isTestTarget("tests/conftest.py"), false);
+  assert.equal(classifier.isTestTarget("tests/fixtures/input.toml"), false);
+  assert.equal(classifier.isTestTarget("src/a.spec.ts"), true);
+});
+
+test("prompt drops the pull request number and trailers", () => {
+  const prompt = buildPrompt(
+    "fix(cli): reject directories (#42)",
+    "A directory path crashed the reader.\n\nCo-authored-by: Someone <s@example.com>\nRefs #40",
+  );
+  assert.match(prompt, /fix\(cli\): reject directories\n/);
+  assert.match(prompt, /A directory path crashed the reader\./);
+  assert.doesNotMatch(prompt, /#42|Co-authored-by|Refs/);
+});
+
+test("parseLog reads fields and file statuses", () => {
+  const text =
+    "\x1eabc123\x1fdef456\x1f2026-12-01T00:00:00+09:00\x1ffeat: x\x1fbody line\n\x1f\nM\tsrc/a.py\nA\ttests/test_a.py\nD\told.py\n";
+  const [commit] = parseLog(text);
+  assert.equal(commit?.sha, "abc123");
+  assert.deepEqual(commit?.parents, ["def456"]);
+  assert.equal(commit?.body, "body line");
+  assert.deepEqual(commit?.files, [
+    { path: "src/a.py", status: "M" },
+    { path: "tests/test_a.py", status: "A" },
+    { path: "old.py", status: "D" },
+  ]);
+});
+
+test("buildArgs drops the model flag when no model is requested", () => {
+  const plain = buildArgs(resolveAgent("codex"), "do it", "/tmp/x");
+  assert.equal(plain.includes("--model"), false);
+  assert.deepEqual(plain.slice(-3), ["-C", "/tmp/x", "do it"]);
+  const pinned = buildArgs(resolveAgent("claude:claude-sonnet-5-6"), "do it", "/tmp/x");
+  assert.deepEqual(pinned.slice(-2), ["--model", "claude-sonnet-5-6"]);
+  assert.equal(pinned[1], "do it");
+  assert.throws(() => resolveAgent("nope"), /Unknown agent/);
+  assert.equal(PRESETS["claude"]?.parser, "claude-json");
+});
+
+test("parseClaude reads cost, tokens and every model that answered", () => {
+  const stdout = JSON.stringify([
+    { subtype: "init", type: "system" },
+    {
+      is_error: false,
+      modelUsage: { "claude-opus-5-6": {}, "claude-haiku-5-5": {} },
+      num_turns: 4,
+      subtype: "success",
+      total_cost_usd: 0.62,
+      type: "result",
+      usage: {
+        cache_creation_input_tokens: 100,
+        cache_read_input_tokens: 1000,
+        input_tokens: 6,
+        output_tokens: 397,
+      },
+    },
+  ]);
+  const usage = parseClaude(stdout);
+  assert.deepEqual(usage.models, ["claude-haiku-5-5", "claude-opus-5-6"]);
+  assert.equal(usage.costUsd, 0.62);
+  assert.equal(usage.inputTokens, 1106);
+  assert.equal(usage.outputTokens, 397);
+  assert.equal(usage.error, undefined);
+  assert.equal(parseClaude("not json").error, "no result event in output");
+});
+
+test("parseCodex sums usage over turns and reports a failed turn", () => {
+  const ok = [
+    '{"type":"thread.started","thread_id":"x"}',
+    "Reading additional input from stdin.",
+    '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7}}',
+  ].join("\n");
+  const usage = parseCodex(ok);
+  assert.equal(usage.inputTokens, 100);
+  assert.equal(usage.cachedInputTokens, 40);
+  assert.equal(usage.outputTokens, 7);
+  assert.equal(usage.error, undefined);
+  assert.equal(parseCodex("").error, "no completed turn in output");
+  assert.equal(
+    parseCodex('{"type":"turn.failed","error":{"message":"usage limit"}}').error,
+    "usage limit",
+  );
+});
+
+test("parseOpencode sums the step_finish events", () => {
+  const stdout = [
+    '{"type":"step_start","part":{"type":"step-start"}}',
+    '{"type":"step_finish","part":{"cost":0,"tokens":{"input":100,"output":30,"reasoning":10,"cache":{"read":50,"write":0}}}}',
+    '{"type":"step_finish","part":{"cost":0.25,"tokens":{"input":5,"output":1,"reasoning":0,"cache":{"read":0,"write":0}}}}',
+  ].join("\n");
+  const usage = parseOpencode(stdout);
+  assert.equal(usage.inputTokens, 155);
+  assert.equal(usage.cachedInputTokens, 50);
+  assert.equal(usage.outputTokens, 41);
+  assert.equal(usage.costUsd, 0.25);
+  assert.equal(usage.turns, 2);
+  assert.equal(parseOpencode("").error, "no finished step in output");
+});
+
+test("patchStats counts changed lines by kind of file", () => {
+  const patch = [
+    "diff --git a/src/app.py b/src/app.py",
+    "index 1..2 100644",
+    "--- a/src/app.py",
+    "+++ b/src/app.py",
+    "@@ -1,2 +1,3 @@",
+    " keep",
+    "-old",
+    "+new",
+    "+more",
+    "diff --git a/tests/test_app.py b/tests/test_app.py",
+    "--- a/tests/test_app.py",
+    "+++ b/tests/test_app.py",
+    "@@ -0,0 +1 @@",
+    "+assert True",
+    "diff --git a/README.md b/README.md",
+    "--- a/README.md",
+    "+++ b/README.md",
+    "@@ -1 +1 @@",
+    "-a",
+    "+b",
+  ].join("\n");
+  assert.deepEqual(patchStats(patch, classifier), { sourceLines: 3, testLines: 1 });
+});
+
+test("sizeRatios uses passing runs only", () => {
+  const base = {
+    agentMs: 1,
+    agentVersion: "1",
+    diff: { added: 0, deleted: 0, files: 1 },
+    finishedAt: "",
+    startedAt: "2026-12-24T00:00:00Z",
+    testExit: 0,
+    testTail: "",
+    trial: 1,
+    usage: { models: [] },
+  };
+  const runs: RunRecord[] = [
+    { ...base, agent: "a", outcome: "pass", runId: "r1", task: "t1" },
+    { ...base, agent: "a", outcome: "fail", runId: "r2", task: "t2" },
+  ];
+  const tasks = [
+    { id: "t1", sourceLines: 10 },
+    { id: "t2", sourceLines: 10 },
+  ] as Task[];
+  const ratios = sizeRatios({ runs, sourceLinesByRun: { r1: 25, r2: 900 }, tasks });
+  assert.equal(ratios.get("a"), 2.5);
+});
+
+test("failureLine prefers the line that names the failure", () => {
+  const tail = "collected 9 items\nFAILED tests/test_cli.py::test_x - TimeoutExpired\n1 failed, 8 passed";
+  assert.equal(failureLine(tail), "FAILED tests/test_cli.py::test_x - TimeoutExpired");
+  assert.equal(failureLine("only line"), "only line");
+  assert.equal(failureLine(""), "");
+});
+
+test("parseArgs handles the three flag forms", () => {
+  const parsed = parseArgs(["mine", "--repo", "x", "--scan=5", "--open", "--agents", "a,b"], ["open"]);
+  assert.deepEqual(parsed.positional, ["mine"]);
+  assert.equal(parsed.flags.get("repo"), "x");
+  assert.equal(parsed.flags.get("scan"), "5");
+  assert.equal(parsed.flags.get("open"), true);
+  assert.equal(parsed.flags.get("agents"), "a,b");
+});
+
+test("plan alternates which agent goes first", () => {
+  const tasks = [{ id: "t1" }, { id: "t2" }] as Task[];
+  const agents = [resolveAgent("claude"), resolveAgent("codex")];
+  const order = plan(tasks, agents, 1).map((i) => `${i.task.id}:${i.agent.name}`);
+  assert.deepEqual(order, ["t1:codex", "t1:claude", "t2:claude", "t2:codex"]);
+});
+
+test("verdict does not name a winner on thin evidence", () => {
+  const make = (agent: string, task: string, pass: boolean): RunRecord => ({
+    agent,
+    agentMs: 1,
+    agentVersion: "1",
+    diff: { added: 0, deleted: 0, files: 1 },
+    finishedAt: "",
+    outcome: pass ? "pass" : "fail",
+    runId: `${agent}${task}`,
+    startedAt: "2026-12-24T00:00:00Z",
+    task,
+    testExit: 0,
+    testTail: "",
+    trial: 1,
+    usage: { models: [] },
+  });
+  const runs = [
+    make("a", "t1", true),
+    make("a", "t2", true),
+    make("b", "t1", true),
+    make("b", "t2", false),
+  ];
+  const text = verdict(summarize(runs), pairwise(runs));
+  assert.match(text, /too few to call a winner/);
+});

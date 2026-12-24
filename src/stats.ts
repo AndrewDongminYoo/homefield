@@ -1,0 +1,231 @@
+import type { Outcome, RunRecord } from "./types.ts";
+
+/** Wilson score interval for a proportion, 95% by default. */
+export function wilson(passes: number, n: number, z = 1.96): [number, number] {
+  if (n === 0) return [0, 1];
+  const p = passes / n;
+  const denom = 1 + (z * z) / n;
+  const center = (p + (z * z) / (2 * n)) / denom;
+  const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
+  return [Math.max(0, center - half), Math.min(1, center + half)];
+}
+
+function logFactorial(n: number): number {
+  let total = 0;
+  for (let i = 2; i <= n; i += 1) total += Math.log(i);
+  return total;
+}
+
+function logChoose(n: number, k: number): number {
+  return logFactorial(n) - logFactorial(k) - logFactorial(n - k);
+}
+
+/**
+ * Two-sided Fisher exact test for the table [[a, b], [c, d]].
+ * Sums the probability of every table that is no more likely than the observed one.
+ */
+export function fisherExact(a: number, b: number, c: number, d: number): number {
+  const row1 = a + b;
+  const row2 = c + d;
+  const col1 = a + c;
+  const n = row1 + row2;
+  if (n === 0) return 1;
+  const logP = (x: number) =>
+    logChoose(row1, x) + logChoose(row2, col1 - x) - logChoose(n, col1);
+  const observed = logP(a);
+  let p = 0;
+  for (let x = Math.max(0, col1 - row2); x <= Math.min(row1, col1); x += 1) {
+    const candidate = logP(x);
+    if (candidate <= observed + 1e-9) p += Math.exp(candidate);
+  }
+  return Math.min(1, p);
+}
+
+/**
+ * Exact McNemar test. `onlyA` and `onlyB` count the tasks that exactly one of
+ * two agents solved. Tasks that both solved or both failed carry no information.
+ */
+export function mcnemarExact(onlyA: number, onlyB: number): number {
+  const n = onlyA + onlyB;
+  if (n === 0) return 1;
+  const k = Math.min(onlyA, onlyB);
+  let tailP = 0;
+  for (let i = 0; i <= k; i += 1) tailP += Math.exp(logChoose(n, i) - n * Math.LN2);
+  return Math.min(1, 2 * tailP);
+}
+
+export function median(values: readonly number[]): number | undefined {
+  if (values.length === 0) return undefined;
+  const sorted = [...values].sort((x, y) => x - y);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+export interface AgentSummary {
+  agent: string;
+  ci: [number, number];
+  costPerPass?: number;
+  medianMs?: number;
+  /** Share of the reported cost per model, for the runs that carry a breakdown. */
+  modelCostShare: Record<string, number>;
+  models: string[];
+  n: number;
+  outcomes: Partial<Record<Outcome, number>>;
+  passes: number;
+  rate: number;
+  totalCost?: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  versions: string[];
+}
+
+export function summarize(runs: readonly RunRecord[]): AgentSummary[] {
+  const byAgent = Map.groupBy(runs, (r) => r.agent);
+  const summaries: AgentSummary[] = [];
+  for (const [agent, list] of byAgent) {
+    const passes = list.filter((r) => r.outcome === "pass").length;
+    const outcomes: Partial<Record<Outcome, number>> = {};
+    for (const r of list) outcomes[r.outcome] = (outcomes[r.outcome] ?? 0) + 1;
+    const costs = list.map((r) => r.usage.costUsd).filter((c) => c !== undefined);
+    const totalCost =
+      costs.length === list.length ? costs.reduce((s, c) => s + c, 0) : undefined;
+    const costByModel = new Map<string, number>();
+    for (const r of list) {
+      for (const [model, detail] of Object.entries(r.usage.byModel ?? {})) {
+        costByModel.set(model, (costByModel.get(model) ?? 0) + (detail.costUsd ?? 0));
+      }
+    }
+    const brokenDown = [...costByModel.values()].reduce((s, c) => s + c, 0);
+    const modelCostShare: Record<string, number> = {};
+    if (brokenDown > 0) {
+      for (const [model, cost] of costByModel) modelCostShare[model] = cost / brokenDown;
+    }
+    summaries.push({
+      agent,
+      ci: wilson(passes, list.length),
+      modelCostShare,
+      costPerPass: totalCost !== undefined && passes > 0 ? totalCost / passes : undefined,
+      medianMs: median(list.map((r) => r.agentMs)),
+      models: [...new Set(list.flatMap((r) => r.usage.models))].sort(),
+      n: list.length,
+      outcomes,
+      passes,
+      rate: list.length === 0 ? 0 : passes / list.length,
+      totalCost,
+      totalInputTokens: list.reduce((s, r) => s + (r.usage.inputTokens ?? 0), 0),
+      totalOutputTokens: list.reduce((s, r) => s + (r.usage.outputTokens ?? 0), 0),
+      versions: [...new Set(list.map((r) => r.agentVersion))].sort(),
+    });
+  }
+  return summaries.sort((x, y) => y.rate - x.rate || (x.medianMs ?? 0) - (y.medianMs ?? 0));
+}
+
+export interface Pairwise {
+  a: string;
+  b: string;
+  bothFail: number;
+  bothPass: number;
+  onlyA: number;
+  onlyB: number;
+  p: number;
+  tasks: number;
+}
+
+/** Compare agents on the tasks that both attempted. A task counts as solved when most trials pass. */
+export function pairwise(runs: readonly RunRecord[]): Pairwise[] {
+  const solved = new Map<string, Map<string, boolean>>();
+  for (const [agent, list] of Map.groupBy(runs, (r) => r.agent)) {
+    const perTask = new Map<string, boolean>();
+    for (const [task, trials] of Map.groupBy(list, (r) => r.task)) {
+      const passes = trials.filter((r) => r.outcome === "pass").length;
+      perTask.set(task, passes * 2 > trials.length);
+    }
+    solved.set(agent, perTask);
+  }
+  const agents = [...solved.keys()].sort();
+  const out: Pairwise[] = [];
+  for (let i = 0; i < agents.length; i += 1) {
+    for (let j = i + 1; j < agents.length; j += 1) {
+      const a = agents[i]!;
+      const b = agents[j]!;
+      const sa = solved.get(a)!;
+      const sb = solved.get(b)!;
+      let bothPass = 0;
+      let bothFail = 0;
+      let onlyA = 0;
+      let onlyB = 0;
+      for (const [task, passA] of sa) {
+        const passB = sb.get(task);
+        if (passB === undefined) continue;
+        if (passA && passB) bothPass += 1;
+        else if (passA) onlyA += 1;
+        else if (passB) onlyB += 1;
+        else bothFail += 1;
+      }
+      out.push({
+        a,
+        b,
+        bothFail,
+        bothPass,
+        onlyA,
+        onlyB,
+        p: mcnemarExact(onlyA, onlyB),
+        tasks: bothPass + bothFail + onlyA + onlyB,
+      });
+    }
+  }
+  return out;
+}
+
+export interface Drift {
+  agent: string;
+  baseline: { n: number; passes: number };
+  /** Models that appear in the recent window and not in the baseline. */
+  modelsAdded: string[];
+  modelsRemoved: string[];
+  p: number;
+  recent: { n: number; passes: number };
+  verdict: "improved" | "insufficient-data" | "model-changed" | "regressed" | "stable";
+}
+
+export interface DriftOptions {
+  alpha: number;
+  minRuns: number;
+  now: Date;
+  windowDays: number;
+}
+
+/**
+ * Compare the last `windowDays` with everything before it, per agent.
+ * Same tasks, same harness: a drop that is unlikely under chance is evidence
+ * that the agent or the model behind it changed.
+ */
+export function drift(runs: readonly RunRecord[], options: DriftOptions): Drift[] {
+  const cutoff = options.now.getTime() - options.windowDays * 86400_000;
+  const out: Drift[] = [];
+  for (const [agent, list] of Map.groupBy(runs, (r) => r.agent)) {
+    const recent = list.filter((r) => Date.parse(r.startedAt) >= cutoff);
+    const baseline = list.filter((r) => Date.parse(r.startedAt) < cutoff);
+    const count = (rs: RunRecord[]) => ({
+      n: rs.length,
+      passes: rs.filter((r) => r.outcome === "pass").length,
+    });
+    const r = count(recent);
+    const b = count(baseline);
+    const recentModels = new Set(recent.flatMap((x) => x.usage.models));
+    const baseModels = new Set(baseline.flatMap((x) => x.usage.models));
+    const modelsAdded = [...recentModels].filter((m) => !baseModels.has(m)).sort();
+    const modelsRemoved = [...baseModels].filter((m) => !recentModels.has(m)).sort();
+    const p = fisherExact(r.passes, r.n - r.passes, b.passes, b.n - b.passes);
+    let verdict: Drift["verdict"] = "stable";
+    if (r.n < options.minRuns || b.n < options.minRuns) {
+      verdict = "insufficient-data";
+    } else if (p < options.alpha) {
+      verdict = r.passes / r.n < b.passes / b.n ? "regressed" : "improved";
+    } else if (modelsAdded.length > 0 || modelsRemoved.length > 0) {
+      verdict = "model-changed";
+    }
+    out.push({ agent, baseline: b, modelsAdded, modelsRemoved, p, recent: r, verdict });
+  }
+  return out.sort((x, y) => x.agent.localeCompare(y.agent));
+}

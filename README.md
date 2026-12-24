@@ -1,0 +1,173 @@
+# homefield
+
+Benchmark coding agents on your own repository.
+The tasks come from your git history, and the tests you already wrote grade the result.
+
+Public leaderboards say which agent is best on someone else's code.
+They do not say which agent is best on yours, whether the one you pay for got worse last month, or whether a switch is worth the cost.
+`homefield` answers those three questions with data from your own machine.
+
+```console
+$ homefield mine
+candidates  63 commits change source and tests together
+  ok   62e1f83536 fix(sorter): visit named arrays inside inline array elements
+  ok   0630f85ec1 feat(sorter): sort arrays at configured key paths
+  ...
+tasks       8 gradable tasks saved
+
+$ homefield run --agents claude,codex
+[1/16] pass        codex      62e1f83536 148s
+[2/16] pass        claude     62e1f83536 96s $1.42 claude-opus-5-6
+...
+
+$ homefield report --open
+```
+
+## How it works
+
+1. **Mine.**
+   `homefield mine` reads the history and keeps the commits that changed source files and test files together.
+   For each one it builds a clean copy of the parent commit, adds the tests from the commit, and runs them.
+   A commit becomes a task only when those tests fail on the parent and pass on the commit itself.
+1. **Run.**
+   For each task and agent, `homefield run` creates a new directory that holds the parent tree as one snapshot commit.
+   The original history is not in it, so an agent cannot read the answer out of git.
+   The agent gets the commit message as its instruction and works with its normal command line interface.
+1. **Grade.**
+   When the agent stops, the harness writes the original test files over anything the agent did to them and runs the tests.
+   The result, the time, the token counts, the cost and the model identifiers that the agent reported go into an append-only log.
+1. **Report.**
+   `homefield report` writes one self-contained HTML file with the scoreboard, confidence intervals, a task-by-agent grid and a paired significance test.
+1. **Watch.**
+   `homefield drift` compares the last days with the earlier runs of the same tasks.
+   It exits with status 3 when the pass rate dropped beyond chance or when an agent started to report a different model, so a scheduled job can alert on it.
+
+## Install
+
+Node.js 24 or later is required.
+The package has no runtime dependencies.
+
+```bash
+git clone <this repository>
+cd homefield
+pnpm install
+pnpm build
+node dist/cli.js --help
+```
+
+During development, Node.js runs the TypeScript sources directly:
+
+```bash
+node src/cli.ts mine --repo ../my-project
+```
+
+## Commands
+
+| Command            | What it does                                                           |
+| ------------------ | ---------------------------------------------------------------------- |
+| `homefield mine`   | Find commits that can be graded and confirm each one.                  |
+| `homefield tasks`  | List the confirmed tasks.                                              |
+| `homefield run`    | Run agents on the tasks and grade the results.                         |
+| `homefield report` | Print a Markdown summary and write the HTML report.                    |
+| `homefield drift`  | Compare recent runs with earlier ones; exit 3 on a regression.         |
+
+Common flags:
+
+- `--repo <dir>`: the repository to benchmark; the default is the current directory.
+- `--data <dir>`: where tasks and results are stored.
+  The default is `~/.local/share/homefield/<name>-<hash>`, outside the repository, so a run never makes your working tree dirty.
+- `--timeout <seconds>`: the limit for one setup or test step (default 600).
+
+`mine` flags: `--scan <n>` commits to read (default 400), `--limit <n>` tasks to keep (default 20), `--max-lines <n>` largest source change (default 400), `--no-validate`.
+
+`run` flags: `--agents a,b`, `--tasks <n>` (default 5), `--trials <n>` (default 1), `--only <id,id>`, `--agent-timeout <seconds>` (default 1200), `--keep` to leave the sandboxes in place.
+
+`report` flags: `--out <file>`, `--open`, `--window-days <n>`.
+
+`drift` flags: `--window-days <n>` (default 7), `--min-runs <n>` (default 5), `--alpha <p>` (default 0.05), `--json`.
+
+## Agents
+
+Three agents are built in.
+Add `:model` to pin a model, for example `--agents claude:claude-sonnet-5-6,codex`.
+
+| Name       | Command it runs                                                              | Verified |
+| ---------- | ---------------------------------------------------------------------------- | -------- |
+| `claude`   | `claude -p … --output-format json --permission-mode acceptEdits`             | Claude Code 2.1.358 |
+| `codex`    | `codex exec --json --sandbox workspace-write --ephemeral`                    | codex-cli 0.180.0 |
+| `opencode` | `opencode run --format json --auto`                                          | not yet run end to end |
+
+Each agent runs with your own configuration: your instruction files, hooks, skills and default model.
+That is deliberate, because the question is how the agent performs as you use it.
+
+Any other command line agent can be added in `homefield.json`:
+
+```json
+{
+  "agents": {
+    "mine": {
+      "name": "mine",
+      "command": "my-agent",
+      "args": ["--print", "{prompt}", "--cwd", "{dir}", "--model", "{model}"],
+      "parser": "text"
+    }
+  }
+}
+```
+
+## Configuration
+
+`homefield` detects the setup and test commands for uv, pytest, pnpm, npm, yarn, bun, vitest, jest, Dart, Flutter, Cargo and Go projects.
+To override them, put `homefield.json` at the repository root:
+
+```json
+{
+  "setup": "pnpm install --frozen-lockfile",
+  "test": "pnpm exec vitest run {files}",
+  "testPatterns": ["(^|/)tests?/", "\\.test\\.[jt]sx?$"],
+  "testTargetPatterns": ["\\.test\\.[jt]sx?$"]
+}
+```
+
+`{files}` is replaced with the test files that the task's commit added or changed.
+
+## Watch for regressions
+
+Run a small sample every night and check for drift afterwards.
+The same tasks and the same harness make a drop in the pass rate evidence that the agent or the model behind it changed.
+
+```bash
+homefield run --repo ~/code/my-project --agents claude,codex --tasks 5
+homefield drift --repo ~/code/my-project || echo "agent performance changed"
+```
+
+`claude` reports every model that served a request, so a silent fallback to another model shows up in the report as a model change.
+`codex` does not print the model in its event stream; `homefield` records the configured default and marks it `(configured)`.
+
+## What the numbers do not say
+
+- **Commit messages are written after the work.**
+  They can describe the solution more directly than an issue would, so the scores are an upper estimate of what an agent does from a vague request.
+- **Public repositories may be in the training data.**
+  The comparison is most trustworthy on private code.
+- **Passing the original tests is not the same as a change you would merge.**
+  The patch of every run is saved in the data directory; read the patches before you decide.
+- **Small samples are noisy.**
+  The report shows a 95% Wilson interval for each agent and an exact McNemar test for each pair, and it does not name a winner when the evidence is thin.
+- **Sandboxes differ between agents.**
+  `codex` runs in its own operating system sandbox, which can stop it from running the test suite; `claude` runs with edits and shell commands allowed.
+  The agent process can reach the network and the rest of your machine to the extent that its own permission system allows.
+- **Cost is the figure that the agent printed.**
+  Subscription plans do not bill these amounts.
+
+## Development
+
+```bash
+pnpm check   # type check and tests
+```
+
+The test suite builds a real git repository and runs the whole pipeline with shell scripts in the place of the agents, so it needs no model and no network.
+
+## License
+
+Apache-2.0.
