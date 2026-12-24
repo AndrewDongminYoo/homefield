@@ -120,3 +120,6 @@ Count what the hypothesis file asks for:
 - Next: post the GeekNews text first, and the Show HN text on a weekday at about 22:00 Korean time, which is the morning on the east coast of the United States.
   This order replaces "Post the Show HN text first" in the section "Announce".
 - Not done: the landing page is not deployed.
+- Correction, 2026-12-25: the owner writes and posts both texts by hand.
+  Hacker News and GeekNews both forbid generated text, and GeekNews forbids posting by an agent.
+  The files in `docs/launch/` are lists of facts for that writing, not texts to paste.

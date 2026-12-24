@@ -3,6 +3,11 @@
 Reviewed on 2026-12-25 against `docs/notes/first-runs.md` and the README of 0.1.2.
 Check the numbers again if the measurements change before posting.
 
+Do not post this text as it is, and do not let an agent post it.
+The Hacker News guidelines say: "Please don't put generated text in HN posts. Write your text yourself" (<https://news.ycombinator.com/newsguidelines.html>, read on 2026-12-25).
+This file was written with an agent, so use it as a list of facts and write the post in your own words.
+The Show HN rules also ask that the author is around to discuss the project (<https://news.ycombinator.com/showhn.html>).
+
 ## Title
 
 Show HN: Homefield – benchmark coding agents on your own repo's git history
