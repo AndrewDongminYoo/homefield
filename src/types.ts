@@ -68,7 +68,7 @@ export interface AgentSpec {
   dropEnv?: string[];
   model?: string;
   name: string;
-  parser: "claude-json" | "codex-jsonl" | "opencode-json" | "text";
+  parser: "agy-json" | "claude-json" | "codex-jsonl" | "opencode-json" | "text";
   /** When set, the prompt goes to standard input and not into `args`. */
   promptVia?: "arg" | "stdin";
 }

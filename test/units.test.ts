@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   buildArgs,
+  parseAgy,
   parseClaude,
   parseCodex,
   parseOpencode,
@@ -138,6 +139,31 @@ test("parseCodex sums usage over turns and reports a failed turn", () => {
     parseCodex('{"type":"turn.failed","error":{"message":"usage limit"}}')
       .error,
     "usage limit",
+  );
+});
+
+test("parseAgy reads the single result object", () => {
+  const stdout = JSON.stringify({
+    num_turns: 1,
+    status: "SUCCESS",
+    usage: {
+      cache_read_tokens: 64835,
+      input_tokens: 30381,
+      output_tokens: 556,
+      thinking_tokens: 311,
+    },
+  });
+  const usage = parseAgy(stdout);
+  assert.equal(usage.inputTokens, 95216);
+  assert.equal(usage.cachedInputTokens, 64835);
+  assert.equal(usage.outputTokens, 867);
+  assert.equal(usage.turns, 1);
+  assert.equal(usage.error, undefined);
+  assert.equal(parseAgy(JSON.stringify({ status: "ERROR" })).error, "ERROR");
+  assert.equal(parseAgy("not json").error, "no JSON result in output");
+  assert.deepEqual(
+    buildArgs(resolveAgent("agy"), "do it", "/tmp/x").slice(0, 2),
+    ["-p", "do it"],
   );
 });
 

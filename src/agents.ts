@@ -51,6 +51,21 @@ export const PRESETS: Record<string, AgentSpec> = {
     name: "codex",
     parser: "codex-jsonl",
   },
+  agy: {
+    args: [
+      "-p",
+      "{prompt}",
+      "--output-format",
+      "json",
+      "--mode",
+      "accept-edits",
+      "--model",
+      "{model}",
+    ],
+    command: "agy",
+    name: "agy",
+    parser: "agy-json",
+  },
   opencode: {
     args: [
       "run",
@@ -244,11 +259,38 @@ export function parseOpencode(stdout: string): Usage & { error?: string } {
   };
 }
 
+/**
+ * Antigravity prints one JSON object: a status, the number of turns and token
+ * counts. It names no model and no cost.
+ */
+export function parseAgy(stdout: string): Usage & { error?: string } {
+  let result: Json;
+  try {
+    result = JSON.parse(stdout.trim()) as Json;
+  } catch {
+    return { error: "no JSON result in output", models: [] };
+  }
+  const usage = (result["usage"] ?? {}) as Json;
+  const cached = num(usage["cache_read_tokens"]) ?? 0;
+  const status = result["status"];
+  return {
+    cachedInputTokens: cached,
+    error: status === "SUCCESS" ? undefined : String(status ?? "no status"),
+    inputTokens: (num(usage["input_tokens"]) ?? 0) + cached,
+    models: [],
+    outputTokens:
+      (num(usage["output_tokens"]) ?? 0) + (num(usage["thinking_tokens"]) ?? 0),
+    turns: num(result["num_turns"]),
+  };
+}
+
 export function parseOutput(
   agent: AgentSpec,
   stdout: string,
 ): Usage & { error?: string } {
   switch (agent.parser) {
+    case "agy-json":
+      return parseAgy(stdout);
     case "claude-json":
       return parseClaude(stdout);
     case "codex-jsonl":

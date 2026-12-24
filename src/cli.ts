@@ -367,7 +367,8 @@ async function main(): Promise<number> {
       process.stdout.write(
         `${found ? "ok     " : "missing"} ${name.padEnd(9)} ${found ? version : `"${preset.command}" is not on PATH`}\n`,
       );
-      if (name !== "opencode") ok &&= found;
+      // Only the two default agents are required; the others are optional.
+      if (name === "claude" || name === "codex") ok &&= found;
     }
     const git = await run("git", ["--version"]);
     process.stdout.write(

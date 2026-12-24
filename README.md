@@ -4,7 +4,7 @@ English · [한국어](README.ko.md)
 
 **Find out which coding agent works best on your own code.**
 
-`homefield` takes changes that you already merged, asks each agent (Claude Code, Codex, OpenCode, or any other command line agent) to make the same change again, and checks the result with the tests you wrote for it.
+`homefield` takes changes that you already merged, asks each agent (Claude Code, Codex, Antigravity, OpenCode, or any other command line agent) to make the same change again, and checks the result with the tests you wrote for it.
 You get a scoreboard for your repository, not for someone else's.
 
 ![A homefield report: three agents, the share of tasks each solved, time and cost](site/report.png)
@@ -132,13 +132,14 @@ It recommends a switch only when a paired test supports one.
 
 ## Agents
 
-Three agents are built in.
+Four agents are built in.
 Add `:model` to pin a model, for example `--agents claude:claude-sonnet-5-6,codex`.
 
 | Name       | Command it runs                                                         | Verified                           |
 | ---------- | ----------------------------------------------------------------------- | ---------------------------------- |
 | `claude`   | `claude -p … --output-format stream-json --permission-mode acceptEdits` | Claude Code 2.1.358                |
 | `codex`    | `codex exec --json --sandbox workspace-write --ephemeral`               | codex-cli 0.180.0                  |
+| `agy`      | `agy -p … --output-format json --mode accept-edits`                     | Antigravity 1.6.4, two tasks       |
 | `opencode` | `opencode run --format json --auto`                                     | opencode 2.4.5, output format only |
 
 Each agent runs with your own configuration: your instruction files, hooks, skills and default model.
@@ -201,6 +202,7 @@ homefield drift --repo ~/code/my-project || echo "agent performance changed"
 
 `claude` reports every model that served a request, with the cost of each, so a fallback to another model or a subagent on a different model shows up in the report.
 `codex` does not print the model in its event stream; `homefield` records the configured default and marks it `(configured)`.
+`agy` and `opencode` name no model, so their runs show none unless you pin one with `:model`.
 
 ## Team: one nightly job for all your repositories
 
