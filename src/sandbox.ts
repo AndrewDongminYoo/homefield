@@ -467,6 +467,9 @@ export async function createGradingDir(
       ...testPaths,
     ].map(fold);
     await extractTree(gitArgs, before, dir, root);
+    const caseBlind = /^\s*ignorecase\s*=\s*true\s*$/im.test(
+      sandbox.trustedConfig,
+    );
     // Removals first: a directory that became a file, or the reverse,
     // needs the old entries gone before the new one is written.
     const gone = new Set(removedPaths);
@@ -476,9 +479,12 @@ export async function createGradingDir(
     ];
     for (const path of ordered) {
       const folded = fold(path);
-      // The same rule as in mining decides what is a test, on the path as
-      // written. Case folding is used only against real test paths, below.
+      // The rule from mining decides what is a test, on the path as written.
+      // Where the file system does not tell `Tests/` from `tests/`, the
+      // folded path is classified too: a differently cased name would land
+      // in the test directory.
       if (classifier.kind(path) === "test") continue;
+      if (caseBlind && classifier.kind(folded) === "test") continue;
       // A file or link placed at a test path, or where a test directory
       // belongs, would capture the tests that are written afterwards.
       if (
@@ -486,6 +492,25 @@ export async function createGradingDir(
       )
         continue;
       await materialize(gitArgs, after, path, dir, { insideLinksOnly: true });
+    }
+    // The text of a link was checked above. Now check where each of the
+    // agent's links really leads, through any other link on the way.
+    const realRoot = realpathSync(dir);
+    for (const path of ordered) {
+      const target = join(realRoot, path);
+      if (!lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink())
+        continue;
+      let resolved: string | undefined;
+      try {
+        resolved = realpathSync(target);
+      } catch {
+        resolved = undefined;
+      }
+      const inside =
+        resolved !== undefined &&
+        (resolved === realRoot || resolved.startsWith(`${realRoot}/`));
+      // A link that leads out, or nowhere, is of no use to a fair test run.
+      if (!inside) rmSync(target, { force: true });
     }
   } catch (error) {
     dispose();

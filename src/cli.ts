@@ -190,7 +190,10 @@ async function nightly(portfolio: Portfolio): Promise<number> {
           "--rotate",
           "--next-trial",
         ],
-        { timeoutMs: 8 * 3600_000 },
+        {
+          env: { ...process.env, HOMEFIELD_NESTED: "1" },
+          timeoutMs: 8 * 3600_000,
+        },
       );
       const runs = store.loadRuns();
       results.push({

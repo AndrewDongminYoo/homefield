@@ -23,6 +23,9 @@ const EXIT_GRACE_MS = 2000;
 /** Process groups that are running now, so that an interrupt can stop them. */
 const liveGroups = new Set<number>();
 
+/** Set when shutdown begins. No new child is started after that. */
+let shuttingDown = false;
+
 function signalAll(signal: NodeJS.Signals): void {
   for (const pid of liveGroups) {
     try {
@@ -38,7 +41,12 @@ function signalAll(signal: NodeJS.Signals): void {
  * process can stop its own agents; whatever is still alive after the grace
  * period gets SIGKILL.
  */
-export async function killAllChildren(graceMs = 1500): Promise<void> {
+export async function killAllChildren(
+  // A homefield process that another one started gives up sooner, so that
+  // the outer one sees it exit before its own grace period ends.
+  graceMs = process.env["HOMEFIELD_NESTED"] ? 1500 : 5000,
+): Promise<void> {
+  shuttingDown = true;
   if (liveGroups.size === 0) return;
   signalAll("SIGTERM");
   await new Promise((resolve) => setTimeout(resolve, graceMs));
@@ -76,6 +84,16 @@ export function run(
   opts: ProcOptions = {},
 ): Promise<ProcResult> {
   return new Promise((resolve) => {
+    if (shuttingDown) {
+      resolve({
+        code: null,
+        ms: 0,
+        stderr: "homefield is shutting down",
+        stdout: "",
+        timedOut: false,
+      });
+      return;
+    }
     const started = Date.now();
     const out = new TailBuffer(opts.maxBytes ?? DEFAULT_MAX_BYTES);
     const err = new TailBuffer(opts.maxBytes ?? DEFAULT_MAX_BYTES);
