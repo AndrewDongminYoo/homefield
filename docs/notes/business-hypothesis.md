@@ -52,7 +52,9 @@ Test them in this order, cheapest first.
 1. **Enough repositories yield tasks.**
    A repository needs commits that change source and tests together.
    Measure: run `homefield mine` on 20 varied repositories and count those with 10 or more validated tasks.
-   Evidence so far: see `docs/notes/first-runs.md`.
+   Evidence so far: on 35 repositories of one developer, 24 gave a confirmed task with no configuration, and 21 of the 22 with 10 or more candidate commits did.
+   See `docs/notes/mining-survey.md`.
+   Repositories of other teams are not measured yet.
 1. **The scores separate agents.**
    If every agent solves every task, the report has nothing to say.
    Measure: the share of tasks on which two agents disagree.

@@ -255,7 +255,7 @@ test("detect picks the runner and the test files that fit the project", () => {
       "pyproject.toml": "[project]\nname = 'x'\n",
       "uv.lock": "",
     });
-    assert.equal(plain?.test, "uv run --quiet python -m unittest {files}");
+    assert.equal(plain?.test, "uv run --quiet python -m unittest discover");
     const withPytest = project({
       "pyproject.toml": "[dependency-groups]\ndev = ['pytest>=8']\n",
       "uv.lock": "",
@@ -268,7 +268,7 @@ test("detect picks the runner and the test files that fit the project", () => {
     assert.equal(noUv?.test, "python3 -m pytest -q -x {files}");
     assert.equal(
       project({ "setup.py": "" })?.test,
-      "python3 -m unittest {files}",
+      "python3 -m unittest discover",
     );
 
     const dart = project({ "pubspec.yaml": "name: x\n" });

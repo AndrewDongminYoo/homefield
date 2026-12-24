@@ -64,16 +64,21 @@ export function detect(repo: string): Detected | null {
       .filter(has)
       .map((name) => readFileSync(join(repo, name), "utf8"))
       .join("\n");
-    const runner = /\bpytest\b/.test(manifests)
-      ? "pytest -q -x"
-      : "python -m unittest";
+    // The standard library runner imports a test file by its path and then
+    // cannot find helper modules next to it. Discovery from the test
+    // directory can, so the whole suite runs and `{files}` is not used.
+    const suite = has("tests") ? " -s tests" : has("test") ? " -s test" : "";
+    const pytest = /\bpytest\b/.test(manifests);
+    const runner = pytest
+      ? "pytest -q -x {files}"
+      : `python -m unittest discover${suite}`;
     const targets = [String.raw`^test_.*\.py$`, String.raw`_test\.py$`];
     if (has("uv.lock")) {
       return {
         ecosystem: "python-uv",
         setup: "uv sync --quiet",
         targets,
-        test: `uv run --quiet ${runner} {files}`,
+        test: `uv run --quiet ${runner}`,
       };
     }
     return {
@@ -81,7 +86,7 @@ export function detect(repo: string): Detected | null {
       setup: null,
       targets,
       // `python` is missing on many machines; `python3` is the common name.
-      test: `python3 -m ${runner.replace(/^python -m /, "")} {files}`,
+      test: `python3 -m ${runner.replace(/^python -m /, "")}`,
     };
   }
   if (has("pubspec.yaml")) {
