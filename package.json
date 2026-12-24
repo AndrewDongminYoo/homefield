@@ -1,6 +1,6 @@
 {
   "name": "homefield",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Benchmark coding agents on your own repository: tasks mined from your git history, graded by the tests you already wrote.",
   "keywords": [
     "agent",

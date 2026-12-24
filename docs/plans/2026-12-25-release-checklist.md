@@ -79,3 +79,11 @@ Count what the hypothesis file asks for:
 - Before the push, the example report was written again without machine paths, and the earlier commits that held it were rewritten for the same reason.
 - Not done: the package is not on the npm registry, the landing page is not deployed, and nothing is announced.
 - Open: how the Team code is licensed.
+
+## Progress, 2026-12-25, later
+
+- Done: `homefield@0.1.0` is on the npm registry, published by hand.
+- Added: `.github/workflows/publish.yml` publishes a tagged version with npm trusted publishing, so no token is stored in the repository.
+  Before the first tag, the package settings on npmjs.com need a trusted publisher: this repository, the workflow file name `publish.yml`, no environment, and direct `npm publish` allowed.
+  A new configuration expires unless a publish succeeds within two days.
+- Next: tag `v0.1.1` to publish the Korean README, the cost column and the Antigravity agent.

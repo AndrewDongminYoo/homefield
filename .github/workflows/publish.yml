@@ -1,0 +1,53 @@
+name: Publish
+
+# Publishes to the npm registry with trusted publishing: the registry accepts
+# a short-lived OIDC identity of this workflow, so no npm token is stored.
+# The package settings on npmjs.com must name this repository and the file
+# name `publish.yml`.
+on:
+  push:
+    tags:
+      - v*
+
+permissions:
+  contents: read
+  id-token: write # required for OIDC
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # No dependency cache in a release build.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Check that the tag is the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="v$(node -p 'require("./package.json").version')"
+          if [ "$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match package.json version $version"
+            exit 1
+          fi
+
+      - name: Check that npm supports trusted publishing
+        run: |
+          have="$(npm --version)"
+          need="11.5.1"
+          if [ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | head -n 1)" != "$need" ]; then
+            echo "::error::npm $have is older than $need, which trusted publishing needs"
+            exit 1
+          fi
+
+      - run: pnpm install --frozen-lockfile
+
+      # prepublishOnly runs the type check, the tests and the build.
+      - run: npm publish --access public
