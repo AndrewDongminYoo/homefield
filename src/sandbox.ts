@@ -13,8 +13,19 @@ import type { Classifier } from "./classify.ts";
 import { run, runBytes, shell, shellQuote, tail } from "./proc.ts";
 import type { ChangedFile, RepoConfig, Task } from "./types.ts";
 
-// The sandbox is a new repository with one commit. It holds no history, so an
-// agent cannot read the target commit out of the object database.
+// Trust model
+//
+// A sandbox has three parts inside one private directory:
+//   repo/         the checkout that the agent works in. After the agent ran,
+//                 nothing in it is trusted, including its .git directory.
+//   trusted.git/  a git directory that only the harness uses. The agent never
+//                 learns its path from the harness, and the harness never
+//                 reads configuration from repo/.git.
+//   archive.tar   a temporary file while the checkout is created.
+//
+// Grading happens in a second private directory that is created after the
+// agent stopped, so a process that the agent left behind cannot have it open.
+
 const GIT_IDENTITY = [
   "-c",
   "user.name=homefield",
@@ -26,91 +37,159 @@ const GIT_IDENTITY = [
   "core.hooksPath=/dev/null",
 ];
 
-/**
- * Options for git commands that run after the agent. The agent can edit the
- * sandbox's git configuration, so every setting that makes git start a
- * program is switched off.
- */
-export const UNTRUSTED_REPO = [
-  "-c",
-  "core.fsmonitor=false",
-  "-c",
-  "core.hooksPath=/dev/null",
-  "-c",
-  "core.pager=cat",
-  "-c",
-  "diff.external=",
-  "-c",
-  "core.sshCommand=false",
-];
+/** No user or system git configuration: no filter drivers, hooks or aliases. */
+function trustedEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+}
 
 export interface Sandbox {
+  /** The checkout that the agent works in. */
   dir: string;
   dispose(): void;
+  /** The private directory that holds everything. */
+  root: string;
+  /** The harness-owned git directory. */
+  trusted: string;
 }
 
-/** Sandboxes that exist right now, so that an interrupt can remove them. */
-const liveSandboxes = new Set<string>();
+/** Private directories that exist right now, so that an interrupt can remove them. */
+const liveRoots = new Set<string>();
 
 export function disposeAllSandboxes(): void {
-  for (const dir of liveSandboxes) rmSync(dir, { force: true, recursive: true });
-  liveSandboxes.clear();
+  for (const dir of liveRoots) rmSync(dir, { force: true, recursive: true });
+  liveRoots.clear();
 }
 
-async function must(label: string, promise: ReturnType<typeof run>): Promise<string> {
+function privateDir(prefix: string): { dispose(): void; root: string } {
+  // mkdtemp creates the directory with mode 0700.
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  liveRoots.add(root);
+  return {
+    dispose: () => {
+      rmSync(root, { force: true, recursive: true });
+      liveRoots.delete(root);
+    },
+    root,
+  };
+}
+
+async function must(
+  label: string,
+  promise: ReturnType<typeof run>,
+): Promise<string> {
   const result = await promise;
   if (result.code !== 0) {
-    throw new Error(`${label} failed (${result.code}): ${tail(result.stderr, 5)}`);
+    throw new Error(
+      `${label} failed (${result.code}): ${tail(result.stderr, 5)}`,
+    );
   }
   return result.stdout;
 }
 
-/** Create a history-free checkout of `rev` in a new temporary directory. */
-export async function createSandbox(repo: string, rev: string): Promise<Sandbox> {
-  const dir = mkdtempSync(join(tmpdir(), "homefield-"));
-  liveSandboxes.add(dir);
-  const dispose = () => {
-    rmSync(dir, { force: true, recursive: true });
-    liveSandboxes.delete(dir);
-  };
+/** Run git on the harness-owned git directory with the agent checkout as work tree. */
+function trustedGit(
+  sandbox: Pick<Sandbox, "dir" | "trusted">,
+  args: readonly string[],
+) {
+  return run(
+    "git",
+    [
+      "--git-dir",
+      sandbox.trusted,
+      "--work-tree",
+      sandbox.dir,
+      ...GIT_IDENTITY,
+      ...args,
+    ],
+    { env: trustedEnv(), maxBytes: 256 * 1024 * 1024 },
+  );
+}
+
+async function extractTree(
+  gitArgs: readonly string[],
+  rev: string,
+  dir: string,
+  scratch: string,
+): Promise<void> {
   // The archive goes through a file, so that a failure of `git archive` is
   // seen and not hidden behind the exit status of `tar`.
-  const archive = `${dir}.tar`;
+  const archive = join(scratch, "archive.tar");
   try {
     await must(
       `git archive ${rev}`,
-      run("git", ["-C", repo, "archive", "--format=tar", "-o", archive, rev]),
+      run("git", [...gitArgs, "archive", "--format=tar", "-o", archive, rev], {
+        env: trustedEnv(),
+      }),
     );
     await must("tar", run("tar", ["-xf", archive, "-C", dir]));
-    await must("git init", run("git", ["init", "-q", "-b", "main"], { cwd: dir }));
-    await snapshot(dir, "baseline");
-  } catch (error) {
-    dispose();
-    throw error;
   } finally {
     rmSync(archive, { force: true });
   }
-  return { dir, dispose };
 }
 
-/** Commit everything in the sandbox and return the new commit hash. */
-export async function snapshot(dir: string, message: string): Promise<string> {
-  await must("git add", run("git", [...UNTRUSTED_REPO, "add", "-A"], { cwd: dir }));
+/** Create a history-free checkout of `rev` in a new private directory. */
+export async function createSandbox(
+  repo: string,
+  rev: string,
+): Promise<Sandbox> {
+  const { dispose, root } = privateDir("homefield-");
+  const dir = join(root, "repo");
+  const trusted = join(root, "trusted.git");
+  try {
+    mkdirSync(dir);
+    await extractTree(["-C", repo], rev, dir, root);
+    await must(
+      "git init",
+      run("git", ["--git-dir", trusted, "init", "-q"], { env: trustedEnv() }),
+    );
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+  return { dir, dispose, root, trusted };
+}
+
+/**
+ * Give the agent an ordinary git repository to work in. It holds one commit
+ * and no history, so the target commit cannot be read from it. The harness
+ * does not use this repository again.
+ */
+export async function initAgentRepo(dir: string): Promise<void> {
+  const env = trustedEnv();
+  await must(
+    "git init",
+    run("git", ["init", "-q", "-b", "main"], { cwd: dir, env }),
+  );
+  await must("git add", run("git", ["add", "-A"], { cwd: dir, env }));
   await must(
     "git commit",
     run(
       "git",
-      [...UNTRUSTED_REPO, ...GIT_IDENTITY, "commit", "-q", "--allow-empty", "-m", message],
-      { cwd: dir },
+      [...GIT_IDENTITY, "commit", "-q", "--allow-empty", "-m", "start"],
+      {
+        cwd: dir,
+        env,
+      },
     ),
   );
-  return (await must("git rev-parse", run("git", ["rev-parse", "HEAD"], { cwd: dir }))).trim();
+}
+
+/** Record the checkout in the harness-owned git directory and return the tree hash. */
+export async function recordTree(sandbox: Sandbox): Promise<string> {
+  await must("git add", trustedGit(sandbox, ["add", "-A"]));
+  return (
+    await must("git write-tree", trustedGit(sandbox, ["write-tree"]))
+  ).trim();
 }
 
 /**
- * Resolve a repository path inside the sandbox and refuse anything that would
- * land outside it: an absolute path, a `..` segment, or a parent directory
- * that the agent replaced with a symbolic link.
+ * Resolve a repository path inside `dir` and refuse anything that would land
+ * outside it: an absolute path, a `..` segment, or a parent directory that is
+ * a symbolic link.
  */
 export function safeTarget(dir: string, path: string): string {
   if (isAbsolute(path) || path.split("/").includes("..")) {
@@ -128,81 +207,135 @@ export function safeTarget(dir: string, path: string): string {
 }
 
 /**
- * Make `path` in the sandbox equal to its state at `rev` of the repository in
- * `gitDir`: same bytes, same executable bit, a symbolic link where the commit
- * has one, and no file where the commit has none.
- *
- * The blob is read with `cat-file`, which runs no filter and no hook.
+ * Make `path` in `dir` equal to its state at `rev`: same bytes, same
+ * executable bit, a symbolic link where the tree has one, and no file where
+ * the tree has none. `gitArgs` selects the repository, for example
+ * `["-C", repo]`. The blob is read with `cat-file`, which runs no filter.
  */
 export async function materialize(
-  gitDir: string,
+  gitArgs: readonly string[],
   rev: string,
   path: string,
   dir: string,
 ): Promise<void> {
   const target = safeTarget(dir, path);
-  // Remove first: if a symbolic link is here, writing through it would change
-  // a file outside the sandbox.
+  // Remove first: writing through a symbolic link would change another file.
   rmSync(target, { force: true, recursive: true });
-  const listing = await run("git", [
-    ...UNTRUSTED_REPO,
-    "-C",
-    gitDir,
-    "ls-tree",
-    "-z",
-    rev,
-    "--",
-    path,
-  ]);
-  if (listing.code !== 0) throw new Error(`Cannot list ${path} at ${rev}: ${tail(listing.stderr, 3)}`);
+  const listing = await run(
+    "git",
+    [...gitArgs, "ls-tree", "-z", rev, "--", path],
+    {
+      env: trustedEnv(),
+    },
+  );
+  if (listing.code !== 0) {
+    throw new Error(
+      `Cannot list ${path} at ${rev}: ${tail(listing.stderr, 3)}`,
+    );
+  }
   const match = /^(\d+) blob ([0-9a-f]+)\t/.exec(listing.stdout);
   if (!match) return;
   const [, mode, blobId] = match as unknown as [string, string, string];
-  const blob = await runBytes("git", [...UNTRUSTED_REPO, "-C", gitDir, "cat-file", "blob", blobId]);
+  const blob = await runBytes("git", [...gitArgs, "cat-file", "blob", blobId]);
   mkdirSync(dirname(target), { recursive: true });
   if (mode === "120000") {
     symlinkSync(blob.toString("utf8"), target);
   } else {
-    writeFileSync(target, blob, { flag: "wx", mode: mode === "100755" ? 0o755 : 0o644 });
+    writeFileSync(target, blob, {
+      flag: "wx",
+      mode: mode === "100755" ? 0o755 : 0o644,
+    });
   }
 }
 
-/** Put the test-side files of the target commit into the sandbox. */
+/** Put the test-side files of the target commit into `dir`. */
 export async function overlayTests(
   repo: string,
   sha: string,
   files: readonly ChangedFile[],
   dir: string,
 ): Promise<void> {
-  for (const file of files) await materialize(repo, sha, file.path, dir);
+  for (const file of files)
+    await materialize(["-C", repo], sha, file.path, dir);
+}
+
+export interface AgentChange {
+  added: number;
+  deleted: number;
+  files: number;
+  patch: string;
+  /** Every path that differs between the two trees. */
+  paths: string[];
+}
+
+/** Compare two trees that the harness recorded. Nothing here reads the agent's own repository. */
+export async function compareTrees(
+  sandbox: Sandbox,
+  before: string,
+  after: string,
+): Promise<AgentChange> {
+  const common = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames"];
+  const numstat = await must(
+    "git diff --numstat",
+    trustedGit(sandbox, [...common, "--numstat", before, after]),
+  );
+  let added = 0;
+  let deleted = 0;
+  let files = 0;
+  for (const line of numstat.split("\n")) {
+    const match = /^(\d+|-)\t(\d+|-)\t/.exec(line);
+    if (!match) continue;
+    files += 1;
+    added += match[1] === "-" ? 0 : Number(match[1]);
+    deleted += match[2] === "-" ? 0 : Number(match[2]);
+  }
+  const names = await must(
+    "git diff --name-only",
+    trustedGit(sandbox, [...common, "--name-only", "-z", before, after]),
+  );
+  const patch = await must(
+    "git diff",
+    trustedGit(sandbox, [...common, before, after]),
+  );
+  return {
+    added,
+    deleted,
+    files,
+    patch,
+    paths: names.split("\0").filter(Boolean),
+  };
 }
 
 /**
- * Undo everything the agent did to test-side files: edits to helpers such as
- * conftest.py or shared fixtures are reverted, and test files that the agent
- * added are removed. Without this an agent could pass by changing a helper
- * that the commit never touched.
+ * Build the directory in which the change is graded. It starts as the tree
+ * the agent started from, then receives the agent's changes to files that are
+ * not on the test side. Edits to test helpers and test files that the agent
+ * added never arrive here, and the caller overlays the original tests last.
  *
- * Returns the paths that were restored.
+ * The directory is new, so nothing the agent started can be holding it open.
  */
-export async function restoreTestSide(
-  dir: string,
-  base: string,
+export async function createGradingDir(
+  sandbox: Sandbox,
+  before: string,
+  after: string,
+  changedPaths: readonly string[],
   classifier: Classifier,
-): Promise<string[]> {
-  await run("git", [...UNTRUSTED_REPO, "add", "-A"], { cwd: dir });
-  const changed = await run(
-    "git",
-    [...UNTRUSTED_REPO, "diff", "--cached", "--name-only", "--no-renames", "-z", base],
-    { cwd: dir },
-  );
-  const restored: string[] = [];
-  for (const path of changed.stdout.split("\0")) {
-    if (path === "" || classifier.kind(path) !== "test") continue;
-    await materialize(dir, base, path, dir);
-    restored.push(path);
+): Promise<{ dir: string; dispose(): void }> {
+  const { dispose, root } = privateDir("homefield-grade-");
+  const dir = join(root, "repo");
+  const gitArgs = ["--git-dir", sandbox.trusted];
+  try {
+    mkdirSync(dir);
+    await extractTree(gitArgs, before, dir, root);
+    for (const path of changedPaths) {
+      if (classifier.kind(path) === "test") continue;
+      await materialize(gitArgs, after, path, dir);
+    }
+  } catch (error) {
+    dispose();
+    throw error;
   }
-  return restored;
+  return { dir, dispose };
 }
 
 export interface TestRun {
@@ -213,12 +346,21 @@ export interface TestRun {
   timedOut: boolean;
 }
 
-export function testCommand(config: RepoConfig, task: Pick<Task, "testTargets">): string {
-  return config.test.replaceAll("{files}", task.testTargets.map(shellQuote).join(" "));
+export function testCommand(
+  config: RepoConfig,
+  task: Pick<Task, "testTargets">,
+): string {
+  return config.test.replaceAll(
+    "{files}",
+    task.testTargets.map(shellQuote).join(" "),
+  );
 }
 
-/** The environment for setup, agents and tests inside the sandbox. */
-export function sandboxEnv(dir: string, drop: readonly string[] = []): NodeJS.ProcessEnv {
+/** The environment for setup, agents and tests inside a checkout. */
+export function sandboxEnv(
+  dir: string,
+  drop: readonly string[] = [],
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, PWD: dir };
   // These would point tools at the directory or the virtual environment of
   // the session that started homefield.
@@ -248,7 +390,11 @@ export async function runTests(
       };
     }
   }
-  const result = await shell(testCommand(config, task), { cwd: dir, env, timeoutMs });
+  const result = await shell(testCommand(config, task), {
+    cwd: dir,
+    env,
+    timeoutMs,
+  });
   return {
     exit: result.code,
     ms: result.ms,
@@ -256,36 +402,4 @@ export async function runTests(
     setupFailed: false,
     timedOut: result.timedOut,
   };
-}
-
-export interface DiffStat {
-  added: number;
-  deleted: number;
-  files: number;
-  patch: string;
-}
-
-/**
- * Stage everything and measure the change against `base`. The comparison uses
- * the saved commit and not HEAD, so an agent that commits its work is still
- * measured.
- */
-export async function diffAgainstBaseline(dir: string, base: string): Promise<DiffStat> {
-  await run("git", [...UNTRUSTED_REPO, "add", "-A"], { cwd: dir });
-  const common = ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames"];
-  const numstat = await run("git", [...UNTRUSTED_REPO, ...common, "--numstat", base], {
-    cwd: dir,
-  });
-  let added = 0;
-  let deleted = 0;
-  let files = 0;
-  for (const line of numstat.stdout.split("\n")) {
-    const match = /^(\d+|-)\t(\d+|-)\t/.exec(line);
-    if (!match) continue;
-    files += 1;
-    added += match[1] === "-" ? 0 : Number(match[1]);
-    deleted += match[2] === "-" ? 0 : Number(match[2]);
-  }
-  const patch = await run("git", [...UNTRUSTED_REPO, ...common, base], { cwd: dir });
-  return { added, deleted, files, patch: patch.stdout };
 }

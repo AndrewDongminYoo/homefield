@@ -14,7 +14,11 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { specPrompt } from "../src/classify.ts";
 import { loadConfig } from "../src/config.ts";
-import { DEFAULT_MINE_OPTIONS, findCandidates, validateTask } from "../src/mine.ts";
+import {
+  DEFAULT_MINE_OPTIONS,
+  findCandidates,
+  validateTask,
+} from "../src/mine.ts";
 import { renderHtml } from "../src/report.ts";
 import { execute } from "../src/runner.ts";
 import { safeTarget } from "../src/sandbox.ts";
@@ -57,7 +61,10 @@ before(() => {
     join(repo, "homefield.json"),
     JSON.stringify({ setup: null, test: "node --test {files}" }),
   );
-  writeFileSync(join(repo, "calc.mjs"), "export function add(a, b) {\n  return a + b;\n}\n");
+  writeFileSync(
+    join(repo, "calc.mjs"),
+    "export function add(a, b) {\n  return a + b;\n}\n",
+  );
   writeFileSync(
     join(repo, "test", "add.test.mjs"),
     'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { add } from "../calc.mjs";\ntest("add", () => assert.equal(add(2, 3), 5));\n',
@@ -76,7 +83,14 @@ before(() => {
     'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { mul } from "../calc.mjs";\nimport { six } from "./helper.mjs";\ntest("mul", () => assert.equal(mul(2, 3), six));\n',
   );
   git("add", "-A");
-  git("commit", "-q", "-m", "feat: add mul (#7)", "-m", "Multiply two numbers.");
+  git(
+    "commit",
+    "-q",
+    "-m",
+    "feat: add mul (#7)",
+    "-m",
+    "Multiply two numbers.",
+  );
 
   writeFileSync(join(repo, "README.md"), "docs only\n");
   git("add", "-A");
@@ -127,7 +141,10 @@ test("a correct change passes, a wrong one fails, and an idle agent is no-change
   assert.equal(good.outcome, "pass", good.testTail);
   assert.equal(good.diff.files, 1);
   assert.ok(good.patch && existsSync(join(data, good.patch)));
-  assert.match(readFileSync(join(data, good.patch), "utf8"), /export function mul/);
+  assert.match(
+    readFileSync(join(data, good.patch), "utf8"),
+    /export function mul/,
+  );
 
   const wrong = await execute(
     {
@@ -163,7 +180,7 @@ test("an agent cannot pass by rewriting the tests", async () => {
     {
       agent: shellAgent(
         "cheat",
-        "mkdir -p test && printf 'import { test } from \"node:test\";\\ntest(\"ok\", () => {});\\n' > test/mul.test.mjs",
+        'mkdir -p test && printf \'import { test } from "node:test";\\ntest("ok", () => {});\\n\' > test/mul.test.mjs',
       ),
       task,
       trial: 1,
@@ -225,7 +242,11 @@ test("a harness failure is recorded as not graded and does not throw", async () 
   );
   assert.equal(record.outcome, "setup-error");
   const broken = await execute(
-    { agent: shellAgent("never", "true"), task: { ...task, parent: "0".repeat(40) }, trial: 1 },
+    {
+      agent: shellAgent("never", "true"),
+      task: { ...task, parent: "0".repeat(40) },
+      trial: 1,
+    },
     loadConfig(repo),
     store,
     { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
@@ -238,7 +259,10 @@ test("the sandbox holds no history of the target commit", async () => {
   const store = new Store(data);
   const probe = await execute(
     {
-      agent: shellAgent("probe", "git log --format=%s > history.txt; git count-objects -v >> history.txt"),
+      agent: shellAgent(
+        "probe",
+        "git log --format=%s > history.txt; git count-objects -v >> history.txt",
+      ),
       task,
       trial: 1,
     },
@@ -257,12 +281,17 @@ test("spec mode shows the tests to the agent and blind mode hides them", async (
   const store = new Store(data);
   const peek = shellAgent("peek", "ls test > seen.txt");
   const seen = async (mode: "blind" | "spec") => {
-    const record = await execute({ agent: peek, task, trial: 1 }, config, store, {
-      agentTimeoutMs: 30_000,
-      mode,
-      repo,
-      testTimeoutMs: 60_000,
-    });
+    const record = await execute(
+      { agent: peek, task, trial: 1 },
+      config,
+      store,
+      {
+        agentTimeoutMs: 30_000,
+        mode,
+        repo,
+        testTimeoutMs: 60_000,
+      },
+    );
     assert.equal(record.mode, mode);
     assert.ok(record.patch);
     return readFileSync(join(data, record.patch), "utf8");
@@ -272,7 +301,11 @@ test("spec mode shows the tests to the agent and blind mode hides them", async (
 });
 
 test("the spec prompt names the tests and how to run them", () => {
-  const prompt = specPrompt(task.prompt, task.testTargets, "node --test 'test/mul.test.mjs'");
+  const prompt = specPrompt(
+    task.prompt,
+    task.testTargets,
+    "node --test 'test/mul.test.mjs'",
+  );
   assert.match(prompt, /test\/mul\.test\.mjs/);
   assert.match(prompt, /Run them with: node --test/);
   assert.doesNotMatch(prompt, /Hidden tests/);
@@ -302,7 +335,10 @@ test("a symbolic link left at a test path is replaced, not written through", asy
   writeFileSync(victim, "untouched\n");
   const record = await execute(
     {
-      agent: shellAgent("linker", `rm -f test/mul.test.mjs && ln -s '${victim}' test/mul.test.mjs`),
+      agent: shellAgent(
+        "linker",
+        `rm -f test/mul.test.mjs && ln -s '${victim}' test/mul.test.mjs`,
+      ),
       task,
       trial: 1,
     },
@@ -319,7 +355,11 @@ test("a process that the agent leaves behind does not hang the run", async () =>
   const store = new Store(data);
   const started = Date.now();
   const record = await execute(
-    { agent: shellAgent("leaver", "echo x >> calc.mjs; (sleep 60 &) ; exit 0"), task, trial: 1 },
+    {
+      agent: shellAgent("leaver", "echo x >> calc.mjs; (sleep 60 &) ; exit 0"),
+      task,
+      trial: 1,
+    },
     config,
     store,
     { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },

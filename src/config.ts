@@ -94,7 +94,11 @@ export function detect(repo: string): Detected | null {
             : "npm ci --silent";
     const exec = pm === "npm" ? "npx" : pm === "bun" ? "bunx" : `${pm} exec`;
     if ("vitest" in deps) {
-      return { ecosystem: `node-${pm}`, setup, test: `${exec} vitest run {files}` };
+      return {
+        ecosystem: `node-${pm}`,
+        setup,
+        test: `${exec} vitest run {files}`,
+      };
     }
     if ("jest" in deps) {
       return { ecosystem: `node-${pm}`, setup, test: `${exec} jest {files}` };

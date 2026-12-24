@@ -68,15 +68,15 @@ node src/cli.ts mine --repo ../my-project
 
 ## Commands
 
-| Command            | What it does                                                    |
-| ------------------ | --------------------------------------------------------------- |
-| `homefield doctor` | Check that the agent programs are installed.                    |
-| `homefield mine`   | Find commits that can be graded and confirm each one.           |
-| `homefield tasks`  | List the confirmed tasks.                                       |
-| `homefield run`    | Run agents on the tasks and grade the results.                  |
-| `homefield report` | Print a Markdown summary and write the HTML report.             |
-| `homefield show`   | Print one run with its test output and patch.                   |
-| `homefield drift`  | Compare recent runs with earlier ones; exit 3 on a regression.  |
+| Command            | What it does                                                   |
+| ------------------ | -------------------------------------------------------------- |
+| `homefield doctor` | Check that the agent programs are installed.                   |
+| `homefield mine`   | Find commits that can be graded and confirm each one.          |
+| `homefield tasks`  | List the confirmed tasks.                                      |
+| `homefield run`    | Run agents on the tasks and grade the results.                 |
+| `homefield report` | Print a Markdown summary and write the HTML report.            |
+| `homefield show`   | Print one run with its test output and patch.                  |
+| `homefield drift`  | Compare recent runs with earlier ones; exit 3 on a regression. |
 
 Common flags:
 
@@ -98,11 +98,11 @@ Common flags:
 Three agents are built in.
 Add `:model` to pin a model, for example `--agents claude:claude-sonnet-5-6,codex`.
 
-| Name       | Command it runs                                                              | Verified |
-| ---------- | ---------------------------------------------------------------------------- | -------- |
-| `claude`   | `claude -p … --output-format json --permission-mode acceptEdits`             | Claude Code 2.1.358 |
-| `codex`    | `codex exec --json --sandbox workspace-write --ephemeral`                    | codex-cli 0.180.0 |
-| `opencode` | `opencode run --format json --auto`                                          | opencode 2.4.5, output format only |
+| Name       | Command it runs                                                  | Verified                           |
+| ---------- | ---------------------------------------------------------------- | ---------------------------------- |
+| `claude`   | `claude -p … --output-format json --permission-mode acceptEdits` | Claude Code 2.1.358                |
+| `codex`    | `codex exec --json --sandbox workspace-write --ephemeral`        | codex-cli 0.180.0                  |
+| `opencode` | `opencode run --format json --auto`                              | opencode 2.4.5, output format only |
 
 Each agent runs with your own configuration: your instruction files, hooks, skills and default model.
 That is deliberate, because the question is how the agent performs as you use it.
@@ -183,8 +183,11 @@ Treat a run like any other agent session on your machine.
   `claude` runs with file edits and shell commands allowed and no operating system sandbox.
   To tighten one, define your own agent in `homefield.json`.
 - **What the harness itself guarantees.**
-  It never writes outside the temporary checkout and the data directory: paths from commits are checked, files are written after removing whatever is at the path, and git commands that run after the agent have hooks, external diff programs and file system monitors switched off.
-  Git filter drivers that an agent adds to the checkout's own configuration are not blocked.
+  The starting tree and the agent's result are recorded in a git directory that only the harness uses, outside the checkout; nothing is read from the checkout's own `.git` after the agent ran.
+  Grading happens in a new directory that the agent never had: the starting tree, the agent's changes to files that are not tests, and the original tests.
+  Edits to test helpers and test files that the agent added never reach it.
+  Paths from commits are checked, and files are written after removing whatever is at the path, so a symbolic link cannot redirect a write.
+  When the agent exits, its whole process group is stopped before grading starts.
 - **Agent output is stored.**
   Patches and transcripts in the data directory can contain anything the agent read, including secrets from your environment.
   The data directory stays on your machine.

@@ -115,12 +115,12 @@ export function run(
     });
     child.on("close", (code) => finish(code));
     child.on("exit", (code) => {
-      // The program is gone, but a process it left behind can hold the pipes
-      // open and keep running. Stop the whole group, then stop waiting.
-      setTimeout(() => {
-        killTree("SIGKILL");
-        finish(code);
-      }, EXIT_GRACE_MS).unref();
+      // The program is gone. Stop everything it left in its process group at
+      // once, so that nothing keeps running into the next step. Then give the
+      // pipes a moment to drain; a process that left the group can hold them
+      // open, and the wait must still end.
+      killTree("SIGKILL");
+      setTimeout(() => finish(code), EXIT_GRACE_MS).unref();
     });
     if (opts.input !== undefined && child.stdin) {
       child.stdin.on("error", () => {});
@@ -130,7 +130,10 @@ export function run(
 }
 
 /** Run a program and return its standard output as bytes. Throws when it fails. */
-export function runBytes(cmd: string, args: readonly string[]): Promise<Buffer> {
+export function runBytes(
+  cmd: string,
+  args: readonly string[],
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     execFile(
       cmd,

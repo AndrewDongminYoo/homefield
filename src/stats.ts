@@ -6,7 +6,8 @@ export function wilson(passes: number, n: number, z = 1.96): [number, number] {
   const p = passes / n;
   const denom = 1 + (z * z) / n;
   const center = (p + (z * z) / (2 * n)) / denom;
-  const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
+  const half =
+    (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
   return [Math.max(0, center - half), Math.min(1, center + half)];
 }
 
@@ -24,7 +25,12 @@ function logChoose(n: number, k: number): number {
  * Two-sided Fisher exact test for the table [[a, b], [c, d]].
  * Sums the probability of every table that is no more likely than the observed one.
  */
-export function fisherExact(a: number, b: number, c: number, d: number): number {
+export function fisherExact(
+  a: number,
+  b: number,
+  c: number,
+  d: number,
+): number {
   const row1 = a + b;
   const row2 = c + d;
   const col1 = a + c;
@@ -50,7 +56,8 @@ export function mcnemarExact(onlyA: number, onlyB: number): number {
   if (n === 0) return 1;
   const k = Math.min(onlyA, onlyB);
   let tailP = 0;
-  for (let i = 0; i <= k; i += 1) tailP += Math.exp(logChoose(n, i) - n * Math.LN2);
+  for (let i = 0; i <= k; i += 1)
+    tailP += Math.exp(logChoose(n, i) - n * Math.LN2);
   return Math.min(1, 2 * tailP);
 }
 
@@ -58,7 +65,9 @@ export function median(values: readonly number[]): number | undefined {
   if (values.length === 0) return undefined;
   const sorted = [...values].sort((x, y) => x - y);
   const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1]! + sorted[mid]!) / 2;
+  return sorted.length % 2 === 1
+    ? sorted[mid]
+    : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
 export interface AgentSummary {
@@ -87,7 +96,11 @@ export interface AgentSummary {
  * nothing about the quality of the agent, so they are counted apart and stay
  * out of every rate.
  */
-const ERRORS: ReadonlySet<Outcome> = new Set(["agent-error", "grade-error", "setup-error"]);
+const ERRORS: ReadonlySet<Outcome> = new Set([
+  "agent-error",
+  "grade-error",
+  "setup-error",
+]);
 
 export function isGraded(run: Pick<RunRecord, "outcome">): boolean {
   return !ERRORS.has(run.outcome);
@@ -101,26 +114,35 @@ export function summarize(runs: readonly RunRecord[]): AgentSummary[] {
     const passes = list.filter((r) => r.outcome === "pass").length;
     const outcomes: Partial<Record<Outcome, number>> = {};
     for (const r of all) outcomes[r.outcome] = (outcomes[r.outcome] ?? 0) + 1;
-    const costs = list.map((r) => r.usage.costUsd).filter((c) => c !== undefined);
+    const costs = list
+      .map((r) => r.usage.costUsd)
+      .filter((c) => c !== undefined);
     const totalCost =
-      costs.length === list.length ? costs.reduce((s, c) => s + c, 0) : undefined;
+      costs.length === list.length
+        ? costs.reduce((s, c) => s + c, 0)
+        : undefined;
     const costByModel = new Map<string, number>();
     for (const r of list) {
       for (const [model, detail] of Object.entries(r.usage.byModel ?? {})) {
-        costByModel.set(model, (costByModel.get(model) ?? 0) + (detail.costUsd ?? 0));
+        costByModel.set(
+          model,
+          (costByModel.get(model) ?? 0) + (detail.costUsd ?? 0),
+        );
       }
     }
     const brokenDown = [...costByModel.values()].reduce((s, c) => s + c, 0);
     const modelCostShare: Record<string, number> = {};
     if (brokenDown > 0) {
-      for (const [model, cost] of costByModel) modelCostShare[model] = cost / brokenDown;
+      for (const [model, cost] of costByModel)
+        modelCostShare[model] = cost / brokenDown;
     }
     summaries.push({
       agent,
       ci: wilson(passes, list.length),
       errors: all.length - list.length,
       modelCostShare,
-      costPerPass: totalCost !== undefined && passes > 0 ? totalCost / passes : undefined,
+      costPerPass:
+        totalCost !== undefined && passes > 0 ? totalCost / passes : undefined,
       medianMs: median(list.map((r) => r.agentMs)),
       models: [...new Set(list.flatMap((r) => r.usage.models))].sort(),
       n: list.length,
@@ -128,12 +150,20 @@ export function summarize(runs: readonly RunRecord[]): AgentSummary[] {
       passes,
       rate: list.length === 0 ? 0 : passes / list.length,
       totalCost,
-      totalInputTokens: list.reduce((s, r) => s + (r.usage.inputTokens ?? 0), 0),
-      totalOutputTokens: list.reduce((s, r) => s + (r.usage.outputTokens ?? 0), 0),
+      totalInputTokens: list.reduce(
+        (s, r) => s + (r.usage.inputTokens ?? 0),
+        0,
+      ),
+      totalOutputTokens: list.reduce(
+        (s, r) => s + (r.usage.outputTokens ?? 0),
+        0,
+      ),
       versions: [...new Set(list.map((r) => r.agentVersion))].sort(),
     });
   }
-  return summaries.sort((x, y) => y.rate - x.rate || (x.medianMs ?? 0) - (y.medianMs ?? 0));
+  return summaries.sort(
+    (x, y) => y.rate - x.rate || (x.medianMs ?? 0) - (y.medianMs ?? 0),
+  );
 }
 
 export interface Pairwise {
@@ -150,7 +180,10 @@ export interface Pairwise {
 /** Compare agents on the tasks that both attempted. A task counts as solved when most trials pass. */
 export function pairwise(runs: readonly RunRecord[]): Pairwise[] {
   const solved = new Map<string, Map<string, boolean>>();
-  for (const [agent, list] of Map.groupBy(runs.filter(isGraded), (r) => r.agent)) {
+  for (const [agent, list] of Map.groupBy(
+    runs.filter(isGraded),
+    (r) => r.agent,
+  )) {
     const perTask = new Map<string, boolean>();
     for (const [task, trials] of Map.groupBy(list, (r) => r.task)) {
       const passes = trials.filter((r) => r.outcome === "pass").length;
@@ -201,7 +234,8 @@ export interface Drift {
   modelsRemoved: string[];
   p: number;
   recent: { n: number; passes: number };
-  verdict: "improved" | "insufficient-data" | "model-changed" | "regressed" | "stable";
+  verdict:
+    "improved" | "insufficient-data" | "model-changed" | "regressed" | "stable";
 }
 
 export interface DriftOptions {
@@ -221,16 +255,24 @@ export interface DriftOptions {
  * The baseline has an end: after a model switch, the old model leaves the
  * baseline and the verdict returns to stable.
  */
-export function drift(runs: readonly RunRecord[], options: DriftOptions): Drift[] {
+export function drift(
+  runs: readonly RunRecord[],
+  options: DriftOptions,
+): Drift[] {
   const cutoff = options.now.getTime() - options.windowDays * 86400_000;
   const oldest = cutoff - options.baselineDays * 86400_000;
   const out: Drift[] = [];
-  for (const [agent, all] of Map.groupBy(runs.filter(isGraded), (r) => r.agent)) {
+  for (const [agent, all] of Map.groupBy(
+    runs.filter(isGraded),
+    (r) => r.agent,
+  )) {
     const at = (r: RunRecord) => Date.parse(r.startedAt);
     const recentAll = all.filter((r) => at(r) >= cutoff);
     const baselineAll = all.filter((r) => at(r) < cutoff && at(r) >= oldest);
     const before = new Set(baselineAll.map((r) => r.task));
-    const shared = new Set(recentAll.map((r) => r.task).filter((task) => before.has(task)));
+    const shared = new Set(
+      recentAll.map((r) => r.task).filter((task) => before.has(task)),
+    );
     const recent = recentAll.filter((r) => shared.has(r.task));
     const baseline = baselineAll.filter((r) => shared.has(r.task));
     const count = (rs: RunRecord[]) => ({
@@ -241,8 +283,12 @@ export function drift(runs: readonly RunRecord[], options: DriftOptions): Drift[
     const b = count(baseline);
     const recentModels = new Set(recent.flatMap((x) => x.usage.models));
     const baseModels = new Set(baseline.flatMap((x) => x.usage.models));
-    const modelsAdded = [...recentModels].filter((m) => !baseModels.has(m)).sort();
-    const modelsRemoved = [...baseModels].filter((m) => !recentModels.has(m)).sort();
+    const modelsAdded = [...recentModels]
+      .filter((m) => !baseModels.has(m))
+      .sort();
+    const modelsRemoved = [...baseModels]
+      .filter((m) => !recentModels.has(m))
+      .sort();
     const p = fisherExact(r.passes, r.n - r.passes, b.passes, b.n - b.passes);
     let verdict: Drift["verdict"] = "stable";
     if (r.n < options.minRuns || b.n < options.minRuns) {
@@ -252,7 +298,15 @@ export function drift(runs: readonly RunRecord[], options: DriftOptions): Drift[
     } else if (modelsAdded.length > 0 || modelsRemoved.length > 0) {
       verdict = "model-changed";
     }
-    out.push({ agent, baseline: b, modelsAdded, modelsRemoved, p, recent: r, verdict });
+    out.push({
+      agent,
+      baseline: b,
+      modelsAdded,
+      modelsRemoved,
+      p,
+      recent: r,
+      verdict,
+    });
   }
   return out.sort((x, y) => x.agent.localeCompare(y.agent));
 }

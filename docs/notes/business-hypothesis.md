@@ -25,20 +25,20 @@ A neutral tool that runs on the customer's machine can.
 
 ## Who would pay
 
-| Buyer                         | Trigger                                     | What they need                                   |
-| ----------------------------- | ------------------------------------------- | ------------------------------------------------ |
-| Engineering lead, 5-50 seats  | Renewal date, or pressure to switch vendors | One report that justifies keep or switch         |
-| Platform or DX team           | A new model or agent version ships          | A regression gate before the rollout             |
-| Finance or procurement        | The agent bill passed a threshold           | Cost per solved task, per vendor                 |
-| Consultancies and agencies    | A client asks which agent to standardize on | A repeatable audit they can bill for             |
+| Buyer                        | Trigger                                     | What they need                           |
+| ---------------------------- | ------------------------------------------- | ---------------------------------------- |
+| Engineering lead, 5-50 seats | Renewal date, or pressure to switch vendors | One report that justifies keep or switch |
+| Platform or DX team          | A new model or agent version ships          | A regression gate before the rollout     |
+| Finance or procurement       | The agent bill passed a threshold           | Cost per solved task, per vendor         |
+| Consultancies and agencies   | A client asks which agent to standardize on | A repeatable audit they can bill for     |
 
 ## Product tiers
 
-| Tier       | Price idea               | Contents                                                                                   |
-| ---------- | ------------------------ | ------------------------------------------------------------------------------------------ |
-| Core       | Free, Apache-2.0         | `mine`, `run`, `report`, `drift` on one repository                                         |
-| Team       | Per repository per month | Scheduled runs across repositories, shared history, alerts to chat, pull request comments  |
-| Audit      | Fixed fee per engagement | A done-for-you bake-off on the client's repositories with a written recommendation         |
+| Tier  | Price idea               | Contents                                                                                  |
+| ----- | ------------------------ | ----------------------------------------------------------------------------------------- |
+| Core  | Free, Apache-2.0         | `mine`, `run`, `report`, `drift` on one repository                                        |
+| Team  | Per repository per month | Scheduled runs across repositories, shared history, alerts to chat, pull request comments |
+| Audit | Fixed fee per engagement | A done-for-you bake-off on the client's repositories with a written recommendation        |
 
 The core stays free on purpose.
 For a developer tool the usual risk is distribution, not price.

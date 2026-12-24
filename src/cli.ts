@@ -6,7 +6,12 @@ import { drift } from "./stats.ts";
 import { flagNumber, flagString, parseArgs } from "./args.ts";
 import type { Parsed } from "./args.ts";
 import { loadConfig } from "./config.ts";
-import { DEFAULT_MINE_OPTIONS, findCandidates, isFinal, validateTask } from "./mine.ts";
+import {
+  DEFAULT_MINE_OPTIONS,
+  findCandidates,
+  isFinal,
+  validateTask,
+} from "./mine.ts";
 import { agentVersion, PRESETS, resolveAgent } from "./agents.ts";
 import { makeClassifier } from "./classify.ts";
 import { patchStats } from "./patch.ts";
@@ -40,7 +45,8 @@ Common flags:
 
 async function repoRoot(dir: string): Promise<string> {
   const result = await run("git", ["-C", dir, "rev-parse", "--show-toplevel"]);
-  if (result.code !== 0) throw new Error(`${dir} is not inside a git repository`);
+  if (result.code !== 0)
+    throw new Error(`${dir} is not inside a git repository`);
   return result.stdout.trim();
 }
 
@@ -54,7 +60,10 @@ interface ReportSource {
 }
 
 /** Write the report for one repository, or one combined report for several. */
-async function report(parsed: Parsed, sources: readonly ReportSource[]): Promise<number> {
+async function report(
+  parsed: Parsed,
+  sources: readonly ReportSource[],
+): Promise<number> {
   const runs: RunRecord[] = [];
   const tasks: Task[] = [];
   const sourceLinesByRun: Record<string, number> = {};
@@ -64,10 +73,14 @@ async function report(parsed: Parsed, sources: readonly ReportSource[]): Promise
       runs.push(record);
       const patch = store.readPatch(record);
       if (patch !== undefined) {
-        sourceLinesByRun[record.runId] = patchStats(patch, classifier).sourceLines;
+        sourceLinesByRun[record.runId] = patchStats(
+          patch,
+          classifier,
+        ).sourceLines;
       }
     }
-    for (const task of store.loadTasks()) tasks.push({ ...task, repo: basename(repo) });
+    for (const task of store.loadTasks())
+      tasks.push({ ...task, repo: basename(repo) });
   }
   if (runs.length === 0) {
     log("No runs recorded. Run `homefield run` first.");
@@ -77,7 +90,9 @@ async function report(parsed: Parsed, sources: readonly ReportSource[]): Promise
   const input = {
     generatedAt: new Date(),
     repoName:
-      names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`,
+      names.length === 1
+        ? names[0]!
+        : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`,
     runs,
     sourceLinesByRun,
     tasks,
@@ -85,7 +100,9 @@ async function report(parsed: Parsed, sources: readonly ReportSource[]): Promise
   };
   process.stdout.write(renderMarkdown(input));
   const fallback =
-    sources.length === 1 ? join(sources[0]!.store.dir, "report.html") : "homefield-report.html";
+    sources.length === 1
+      ? join(sources[0]!.store.dir, "report.html")
+      : "homefield-report.html";
   const out = resolve(flagString(parsed, "out") ?? fallback);
   writeFileSync(out, renderHtml(input));
   log(`report      ${out}`);
@@ -99,7 +116,9 @@ function installInterruptHandler(): void {
     process.once(signal, () => {
       killAllChildren();
       disposeAllSandboxes();
-      process.stderr.write(`\nhomefield: stopped by ${signal}; finished runs are saved\n`);
+      process.stderr.write(
+        `\nhomefield: stopped by ${signal}; finished runs are saved\n`,
+      );
       process.exit(130);
     });
   }
@@ -108,8 +127,20 @@ function installInterruptHandler(): void {
 async function main(): Promise<number> {
   installInterruptHandler();
   const [command, ...rest] = process.argv.slice(2);
-  const parsed = parseArgs(rest, ["revalidate", "open", "json", "help", "keep", "resume"]);
-  if (!command || command === "help" || command === "--help" || parsed.flags.has("help")) {
+  const parsed = parseArgs(rest, [
+    "revalidate",
+    "open",
+    "json",
+    "help",
+    "keep",
+    "resume",
+  ]);
+  if (
+    !command ||
+    command === "help" ||
+    command === "--help" ||
+    parsed.flags.has("help")
+  ) {
     process.stdout.write(HELP);
     return 0;
   }
@@ -118,11 +149,15 @@ async function main(): Promise<number> {
     for (const [name, preset] of Object.entries(PRESETS)) {
       const version = await agentVersion(preset);
       const found = version !== "unknown";
-      process.stdout.write(`${found ? "ok     " : "missing"} ${name.padEnd(9)} ${found ? version : `"${preset.command}" is not on PATH`}\n`);
+      process.stdout.write(
+        `${found ? "ok     " : "missing"} ${name.padEnd(9)} ${found ? version : `"${preset.command}" is not on PATH`}\n`,
+      );
       if (name !== "opencode") ok &&= found;
     }
     const git = await run("git", ["--version"]);
-    process.stdout.write(`${git.code === 0 ? "ok     " : "missing"} git       ${git.stdout.trim()}\n`);
+    process.stdout.write(
+      `${git.code === 0 ? "ok     " : "missing"} git       ${git.stdout.trim()}\n`,
+    );
     return ok && git.code === 0 ? 0 : 1;
   }
 
@@ -137,7 +172,9 @@ async function main(): Promise<number> {
   }
 
   const repo = await repoRoot(resolve(flagString(parsed, "repo") ?? "."));
-  const store = new Store(resolve(flagString(parsed, "data") ?? defaultDataDir(repo)));
+  const store = new Store(
+    resolve(flagString(parsed, "data") ?? defaultDataDir(repo)),
+  );
   const timeoutMs = flagNumber(parsed, "timeout", 600) * 1000;
 
   if (command === "mine") {
@@ -148,10 +185,16 @@ async function main(): Promise<number> {
     log(`test        ${config.test}`);
     const candidates = await findCandidates(repo, config, {
       ...DEFAULT_MINE_OPTIONS,
-      maxSourceLines: flagNumber(parsed, "max-lines", DEFAULT_MINE_OPTIONS.maxSourceLines),
+      maxSourceLines: flagNumber(
+        parsed,
+        "max-lines",
+        DEFAULT_MINE_OPTIONS.maxSourceLines,
+      ),
       scan: flagNumber(parsed, "scan", DEFAULT_MINE_OPTIONS.scan),
     });
-    log(`candidates  ${candidates.length} commits change source and tests together`);
+    log(
+      `candidates  ${candidates.length} commits change source and tests together`,
+    );
     const limit = flagNumber(parsed, "limit", 20);
     const known = new Map(store.loadTasks().map((t) => [t.id, t]));
     const accepted: Task[] = [];
@@ -159,7 +202,11 @@ async function main(): Promise<number> {
       if (accepted.length >= limit) break;
       const previous = known.get(candidate.id);
       // A setup failure or a timeout is checked again; a real verdict is kept.
-      if (previous?.validation && isFinal(previous.validation) && !parsed.flags.has("revalidate")) {
+      if (
+        previous?.validation &&
+        isFinal(previous.validation) &&
+        !parsed.flags.has("revalidate")
+      ) {
         if (previous.validation.failToPass) accepted.push(previous);
         continue;
       }
@@ -201,7 +248,8 @@ async function main(): Promise<number> {
       .map((name) => resolveAgent(name.trim(), custom));
     const only = flagString(parsed, "only")?.split(",");
     let tasks = store.loadTasks().filter((t) => t.validation?.failToPass);
-    if (only) tasks = tasks.filter((t) => only.some((id) => t.id.startsWith(id)));
+    if (only)
+      tasks = tasks.filter((t) => only.some((id) => t.id.startsWith(id)));
     tasks = tasks.slice(0, flagNumber(parsed, "tasks", 5));
     if (tasks.length === 0) {
       log("No gradable tasks. Run `homefield mine` first.");
@@ -216,7 +264,9 @@ async function main(): Promise<number> {
     if (parsed.flags.has("resume")) {
       // Continue an interrupted batch: skip what the log already holds.
       const recorded = new Set(
-        store.loadRuns().map((r) => `${r.task} ${r.agent} ${r.trial} ${r.mode ?? "blind"}`),
+        store
+          .loadRuns()
+          .map((r) => `${r.task} ${r.agent} ${r.trial} ${r.mode ?? "blind"}`),
       );
       items = items.filter(
         (i) => !recorded.has(`${i.task.id} ${i.agent.name} ${i.trial} ${mode}`),
@@ -239,7 +289,9 @@ async function main(): Promise<number> {
         store.appendRun(record);
         done += 1;
         const cost =
-          record.usage.costUsd === undefined ? "" : ` $${record.usage.costUsd.toFixed(2)}`;
+          record.usage.costUsd === undefined
+            ? ""
+            : ` $${record.usage.costUsd.toFixed(2)}`;
         log(
           `[${done}/${items.length}] ${mode.padEnd(5)} ${record.outcome.padEnd(11)} ${record.agent.padEnd(10)} ${record.task} ${(record.agentMs / 1000).toFixed(0)}s${cost} ${record.usage.models.join("+")}`,
         );
@@ -258,13 +310,19 @@ async function main(): Promise<number> {
 
   if (command === "show") {
     const id = parsed.positional[0];
-    const record = store.loadRuns().find((r) => id !== undefined && r.runId.startsWith(id));
+    const record = store
+      .loadRuns()
+      .find((r) => id !== undefined && r.runId.startsWith(id));
     if (!record) {
-      log("Usage: homefield show <run id>. Run ids are in runs.jsonl and in the report.");
+      log(
+        "Usage: homefield show <run id>. Run ids are in runs.jsonl and in the report.",
+      );
       return 1;
     }
     const { testTail, ...summary } = record;
-    process.stdout.write(`${JSON.stringify(summary, null, 2)}\n\n--- test output ---\n${testTail}\n`);
+    process.stdout.write(
+      `${JSON.stringify(summary, null, 2)}\n\n--- test output ---\n${testTail}\n`,
+    );
     const patch = store.readPatch(record);
     if (patch !== undefined) process.stdout.write(`\n--- patch ---\n${patch}`);
     return 0;
@@ -274,7 +332,9 @@ async function main(): Promise<number> {
     const windowDays = flagNumber(parsed, "window-days", 7);
     // One mode at a time: a blind batch after spec batches is not a regression.
     const driftMode = flagString(parsed, "mode") ?? "spec";
-    const sameMode = store.loadRuns().filter((r) => (r.mode ?? "blind") === driftMode);
+    const sameMode = store
+      .loadRuns()
+      .filter((r) => (r.mode ?? "blind") === driftMode);
     const rows = drift(sameMode, {
       alpha: flagNumber(parsed, "alpha", 0.05),
       baselineDays: flagNumber(parsed, "baseline-days", 28),
@@ -296,7 +356,11 @@ async function main(): Promise<number> {
       }
     }
     // Exit 3 lets a scheduled job alert on a regression or a silent model change.
-    return rows.some((d) => d.verdict === "regressed" || d.verdict === "model-changed") ? 3 : 0;
+    return rows.some(
+      (d) => d.verdict === "regressed" || d.verdict === "model-changed",
+    )
+      ? 3
+      : 0;
   }
 
   log(`Unknown command: ${command}\n`);
@@ -309,7 +373,9 @@ main().then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    process.stderr.write(`homefield: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.stderr.write(
+      `homefield: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
     process.exitCode = 1;
   },
 );

@@ -1,0 +1,41 @@
+# This file controls the behavior of Trunk: https://docs.trunk.io/cli
+# To learn more about the format of this file, see https://docs.trunk.io/reference/trunk-yaml
+version: 0.1
+cli:
+  version: 1.31.0
+# Trunk provides extensibility via plugins. (https://docs.trunk.io/plugins)
+plugins:
+  sources:
+    - id: trunk
+      ref: v1.12.0-fork.2
+      uri: https://github.com/AndrewDongminYoo/trunk-plugins
+# Many linters and tools depend on runtimes - configure them here. (https://docs.trunk.io/runtimes)
+runtimes:
+  enabled:
+    - go@1.21.0
+    - node@24.24.0
+    - python@3.14.4
+# This is the section where you manage your linters. (https://docs.trunk.io/check/configuration)
+lint:
+  definitions:
+    - name: pinact
+      commands:
+        - name: upgrade
+          enabled: true
+          # New upstream releases can make unchanged workflow pins outdated.
+          cache_results: false
+  enabled:
+    - actionlint@1.17.0
+    - git-diff-check
+    - markdownlint@0.50.1
+    - osv-scanner@2.8.0
+    - pinact@5.0.2
+    - prettier@3.10.3
+    - trufflehog@3.100.2
+    - yamllint@1.38.0
+actions:
+  enabled:
+    - trunk-announce
+    - trunk-check-pre-push
+    - trunk-fmt-pre-commit
+    - trunk-upgrade-available

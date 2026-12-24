@@ -16,14 +16,18 @@ export interface ReportInput {
  * How large the agent's passing changes are next to the human commit that
  * solved the same task: the median of (agent source lines / original source lines).
  */
-export function sizeRatios(input: Pick<ReportInput, "runs" | "sourceLinesByRun" | "tasks">): Map<string, number> {
+export function sizeRatios(
+  input: Pick<ReportInput, "runs" | "sourceLinesByRun" | "tasks">,
+): Map<string, number> {
   const original = new Map(input.tasks.map((t) => [t.id, t.sourceLines]));
   const out = new Map<string, number>();
   for (const [agent, list] of Map.groupBy(input.runs, (r) => r.agent)) {
     const ratios = list.flatMap((r) => {
       const lines = input.sourceLinesByRun?.[r.runId];
       const base = original.get(r.task);
-      return r.outcome === "pass" && lines !== undefined && base ? [lines / base] : [];
+      return r.outcome === "pass" && lines !== undefined && base
+        ? [lines / base]
+        : [];
     });
     const mid = median(ratios);
     if (mid !== undefined) out.set(agent, mid);
@@ -46,7 +50,9 @@ function pct(value: number): string {
 function seconds(ms: number | undefined): string {
   if (ms === undefined) return "n/a";
   const s = Math.round(ms / 1000);
-  return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+  return s >= 60
+    ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`
+    : `${s}s`;
 }
 
 function money(value: number | undefined): string {
@@ -75,13 +81,21 @@ const OUTCOME_LABEL: Record<Outcome, string> = {
 
 /** The most telling line of a failed test run: the first one that names a failure. */
 export function failureLine(testTail: string): string {
-  const lines = testTail.split("\n").map((l) => l.trim()).filter(Boolean);
-  const named = lines.find((l) => /^(FAILED|FAIL|ERROR|not ok|✖|error\b)/i.test(l));
+  const lines = testTail
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const named = lines.find((l) =>
+    /^(FAILED|FAIL|ERROR|not ok|✖|error\b)/i.test(l),
+  );
   return (named ?? lines.at(-1) ?? "").slice(0, 160);
 }
 
 /** One sentence that says what the data supports, and no more than that. */
-export function verdict(summaries: readonly AgentSummary[], pairs: readonly Pairwise[]): string {
+export function verdict(
+  summaries: readonly AgentSummary[],
+  pairs: readonly Pairwise[],
+): string {
   if (summaries.length === 0) return "No runs recorded yet.";
   const [first, second] = summaries;
   if (!first) return "No runs recorded yet.";
@@ -89,33 +103,47 @@ export function verdict(summaries: readonly AgentSummary[], pairs: readonly Pair
     return `${first.agent} solved ${first.passes} of ${first.n} runs. Add a second agent to compare.`;
   }
   if (first.rate === second.rate) {
-    return first.n === second.n
-      ? `${first.agent} and ${second.agent} are tied at ${first.passes} of ${first.n} solved.`
-      : `${first.agent} (${first.passes} of ${first.n}) and ${second.agent} (${second.passes} of ${second.n}) solved the same share.`;
+    // Name every agent that shares the top rate, not only the first two.
+    const tied = summaries.filter((s) => s.rate === first.rate);
+    const names = tied.map((s) => s.agent);
+    const list = `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+    return tied.every((s) => s.n === first.n)
+      ? `${list} are tied at ${first.passes} of ${first.n} solved.`
+      : `${list} solved the same share: ${tied.map((s) => `${s.passes} of ${s.n}`).join(", ")}.`;
   }
   const pair = pairs.find(
-    (p) => (p.a === first.agent && p.b === second.agent) || (p.a === second.agent && p.b === first.agent),
+    (p) =>
+      (p.a === first.agent && p.b === second.agent) ||
+      (p.a === second.agent && p.b === first.agent),
   );
   const lead = `${first.agent} solved ${first.passes} of ${first.n}, ${second.agent} solved ${second.passes} of ${second.n}.`;
   if (!pair) return lead;
   const discordant = pair.onlyA + pair.onlyB;
   // The paired test counts shared tasks only. Name a winner only when it
   // agrees with the overall ranking.
-  const leaderWins = pair.a === first.agent ? pair.onlyA > pair.onlyB : pair.onlyB > pair.onlyA;
+  const leaderWins =
+    pair.a === first.agent ? pair.onlyA > pair.onlyB : pair.onlyB > pair.onlyA;
   return pair.p < 0.05 && leaderWins
     ? `${lead} On the ${pair.tasks} shared tasks the gap is unlikely to be chance (${pValue(pair.p)}).`
     : `${lead} They disagree on ${discordant} of ${pair.tasks} shared tasks, which is too few to call a winner (${pValue(pair.p)}).`;
 }
 
 /** The models that answered, with each one's share of the cost when it is known. */
-export function modelLine(s: Pick<AgentSummary, "modelCostShare" | "models">): string {
+export function modelLine(
+  s: Pick<AgentSummary, "modelCostShare" | "models">,
+): string {
   if (s.models.length === 0) return "model not reported";
   const shares = Object.entries(s.modelCostShare).sort((x, y) => y[1] - x[1]);
   if (shares.length < 2) return s.models.join(", ");
-  return shares.map(([model, share]) => `${model} ${pct(share)} of cost`).join(", ");
+  return shares
+    .map(([model, share]) => `${model} ${pct(share)} of cost`)
+    .join(", ");
 }
 
-function leaderboard(summaries: readonly AgentSummary[], sizes: ReadonlyMap<string, number>): string {
+function leaderboard(
+  summaries: readonly AgentSummary[],
+  sizes: ReadonlyMap<string, number>,
+): string {
   const rows = summaries
     .map((s, index) => {
       const [lo, hi] = s.ci;
@@ -156,13 +184,19 @@ function leaderboard(summaries: readonly AgentSummary[], sizes: ReadonlyMap<stri
   </div>`;
 }
 
-function matrix(tasks: readonly Task[], runs: readonly RunRecord[], agents: readonly string[]): string {
+function matrix(
+  tasks: readonly Task[],
+  runs: readonly RunRecord[],
+  agents: readonly string[],
+): string {
   const byKey = Map.groupBy(runs, (r) => `${r.task}\u0000${r.agent}`);
   const attempted = new Set(runs.map((r) => r.task));
   const shown = tasks.filter((t) => attempted.has(t.id));
   const unsolved = (id: string) =>
     agents.length > 1 &&
-    agents.every((agent) => (byKey.get(`${id}\u0000${agent}`) ?? []).length > 0) &&
+    agents.every(
+      (agent) => (byKey.get(`${id}\u0000${agent}`) ?? []).length > 0,
+    ) &&
     !runs.some((r) => r.task === id && r.outcome === "pass");
   const grouped = new Set(shown.map((t) => t.repo)).size > 1;
   let lastRepo: string | undefined;
@@ -176,7 +210,8 @@ function matrix(tasks: readonly Task[], runs: readonly RunRecord[], agents: read
       const cells = agents
         .map((agent) => {
           const trials = byKey.get(`${task.id}\u0000${agent}`) ?? [];
-          if (trials.length === 0) return `<td class="cell"><span class="chip none">not run</span></td>`;
+          if (trials.length === 0)
+            return `<td class="cell"><span class="chip none">not run</span></td>`;
           const chips = trials
             .map((r) => {
               const detail = [
@@ -216,16 +251,23 @@ function matrix(tasks: readonly Task[], runs: readonly RunRecord[], agents: read
 }
 
 /** Solved counts per agent and repository, for a report that combines repositories. */
-function byRepository(tasks: readonly Task[], runs: readonly RunRecord[], agents: readonly string[]): string {
+function byRepository(
+  tasks: readonly Task[],
+  runs: readonly RunRecord[],
+  agents: readonly string[],
+): string {
   const repoOf = new Map(tasks.map((t) => [t.id, t.repo ?? ""]));
-  const repos = [...new Set(runs.map((r) => repoOf.get(r.task) ?? ""))].filter(Boolean);
+  const repos = [...new Set(runs.map((r) => repoOf.get(r.task) ?? ""))].filter(
+    Boolean,
+  );
   if (repos.length < 2) return "";
   const rows = agents
     .map((agent) => {
       const cells = repos
         .map((repo) => {
           const list = runs.filter(
-            (r) => r.agent === agent && repoOf.get(r.task) === repo && isGraded(r),
+            (r) =>
+              r.agent === agent && repoOf.get(r.task) === repo && isGraded(r),
           );
           const passes = list.filter((r) => r.outcome === "pass").length;
           return `<td class="num">${list.length === 0 ? "not run" : `${passes} of ${list.length}`}</td>`;
@@ -268,7 +310,10 @@ function failures(tasks: readonly Task[], runs: readonly RunRecord[]): string {
   </div>`;
 }
 
-function timeline(runs: readonly RunRecord[], agents: readonly string[]): string {
+function timeline(
+  runs: readonly RunRecord[],
+  agents: readonly string[],
+): string {
   const days = [...new Set(runs.map((r) => r.startedAt.slice(0, 10)))].sort();
   if (days.length < 2) {
     return `<p class="quiet">All runs so far are from one day (${esc(days[0] ?? "none")}). Run the same tasks on a schedule and this section plots the pass rate per day for each agent.</p>`;
@@ -283,14 +328,20 @@ function timeline(runs: readonly RunRecord[], agents: readonly string[]): string
     .map((agent) => {
       const points = days.flatMap((day, i) => {
         const list = runs.filter(
-          (r) => r.agent === agent && r.startedAt.startsWith(day) && isGraded(r),
+          (r) =>
+            r.agent === agent && r.startedAt.startsWith(day) && isGraded(r),
         );
         if (list.length === 0) return [];
-        const rate = list.filter((r) => r.outcome === "pass").length / list.length;
-        const models = [...new Set(list.flatMap((r) => r.usage.models))].sort().join(", ");
+        const rate =
+          list.filter((r) => r.outcome === "pass").length / list.length;
+        const models = [...new Set(list.flatMap((r) => r.usage.models))]
+          .sort()
+          .join(", ");
         return [{ day, i, models, n: list.length, rate }];
       });
-      const line = points.map((p) => `${x(p.i).toFixed(1)},${y(p.rate).toFixed(1)}`).join(" ");
+      const line = points
+        .map((p) => `${x(p.i).toFixed(1)},${y(p.rate).toFixed(1)}`)
+        .join(" ");
       let previous = "";
       const marks = points
         .map((p) => {
@@ -333,7 +384,9 @@ function driftTable(rows: readonly Drift[], windowDays: number): string {
   const body = rows
     .map((d) => {
       const rate = (x: { n: number; passes: number }) =>
-        x.n === 0 ? "no runs" : `${x.passes} of ${x.n} (${pct(x.passes / x.n)})`;
+        x.n === 0
+          ? "no runs"
+          : `${x.passes} of ${x.n} (${pct(x.passes / x.n)})`;
       const models = [
         ...d.modelsAdded.map((m) => `new: ${m}`),
         ...d.modelsRemoved.map((m) => `gone: ${m}`),
@@ -475,7 +528,9 @@ export function modeOf(run: Pick<RunRecord, "mode">): Mode {
 
 /** The modes that have runs, with `spec` first because its tasks are well defined. */
 export function modesPresent(runs: readonly RunRecord[]): Mode[] {
-  return (["spec", "blind"] as const).filter((mode) => runs.some((r) => modeOf(r) === mode));
+  return (["spec", "blind"] as const).filter((mode) =>
+    runs.some((r) => modeOf(r) === mode),
+  );
 }
 
 function modeSection(mode: Mode, input: ReportInput): string {
@@ -506,14 +561,19 @@ function modeSection(mode: Mode, input: ReportInput): string {
 function modeComparison(runs: readonly RunRecord[]): string {
   const agents = [...new Set(runs.map((r) => r.agent))].sort();
   const cell = (agent: string, mode: Mode) => {
-    const list = runs.filter((r) => r.agent === agent && modeOf(r) === mode && isGraded(r));
+    const list = runs.filter(
+      (r) => r.agent === agent && modeOf(r) === mode && isGraded(r),
+    );
     const passes = list.filter((r) => r.outcome === "pass").length;
     return list.length === 0
       ? `<td class="num">not run</td>`
       : `<td class="num">${passes} of ${list.length} (${pct(passes / list.length)})</td>`;
   };
   const rows = agents
-    .map((a) => `<tr><th scope="row">${esc(a)}</th>${cell(a, "blind")}${cell(a, "spec")}</tr>`)
+    .map(
+      (a) =>
+        `<tr><th scope="row">${esc(a)}</th>${cell(a, "blind")}${cell(a, "spec")}</tr>`,
+    )
     .join("");
   return `
   <section>

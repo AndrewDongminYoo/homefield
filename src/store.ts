@@ -14,7 +14,10 @@ import type { RunRecord, Task } from "./types.ts";
 export function defaultDataDir(repo: string): string {
   const base =
     process.env["HOMEFIELD_HOME"] ??
-    join(process.env["XDG_DATA_HOME"] ?? join(homedir(), ".local", "share"), "homefield");
+    join(
+      process.env["XDG_DATA_HOME"] ?? join(homedir(), ".local", "share"),
+      "homefield",
+    );
   const abs = resolve(repo);
   const digest = createHash("sha256").update(abs).digest("hex").slice(0, 8);
   return join(base, `${basename(abs)}-${digest}`);
@@ -60,7 +63,10 @@ export class Store {
   saveTranscript(runId: string, stdout: string, stderr: string): string {
     const name = join("transcripts", `${runId}.log`);
     mkdirSync(join(this.dir, "transcripts"), { recursive: true });
-    writeFileSync(join(this.dir, name), `${stdout}\n--- stderr ---\n${stderr}\n`);
+    writeFileSync(
+      join(this.dir, name),
+      `${stdout}\n--- stderr ---\n${stderr}\n`,
+    );
     return name;
   }
 

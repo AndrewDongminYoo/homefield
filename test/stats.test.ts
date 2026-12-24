@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { drift, fisherExact, mcnemarExact, median, pairwise, summarize, wilson } from "../src/stats.ts";
+import {
+  drift,
+  fisherExact,
+  mcnemarExact,
+  median,
+  pairwise,
+  summarize,
+  wilson,
+} from "../src/stats.ts";
 import type { Outcome, RunRecord } from "../src/types.ts";
 
 function record(
@@ -92,9 +100,17 @@ test("drift compares shared tasks inside a bounded baseline", () => {
     runs.push(record("a", `easy${i}`, "pass", "2026-12-10T10:00:00.000Z"));
     runs.push(record("a", `easy${i}`, "pass", "2026-12-23T10:00:00.000Z"));
     // An old model that left the baseline window long ago.
-    runs.push(record("a", `easy${i}`, "pass", "2026-09-01T10:00:00.000Z", ["ancient"]));
+    runs.push(
+      record("a", `easy${i}`, "pass", "2026-09-01T10:00:00.000Z", ["ancient"]),
+    );
   }
-  const [row] = drift(runs, { alpha: 0.05, baselineDays: 28, minRuns: 5, now, windowDays: 7 });
+  const [row] = drift(runs, {
+    alpha: 0.05,
+    baselineDays: 28,
+    minRuns: 5,
+    now,
+    windowDays: 7,
+  });
   assert.equal(row?.verdict, "stable");
   assert.deepEqual(row?.recent, { n: 6, passes: 6 });
   assert.deepEqual(row?.modelsRemoved, []);
@@ -110,7 +126,12 @@ test("pairwise counts only shared tasks", () => {
   ];
   const [pair] = pairwise(runs);
   assert.deepEqual(
-    { bothPass: pair?.bothPass, onlyA: pair?.onlyA, onlyB: pair?.onlyB, tasks: pair?.tasks },
+    {
+      bothPass: pair?.bothPass,
+      onlyA: pair?.onlyA,
+      onlyB: pair?.onlyB,
+      tasks: pair?.tasks,
+    },
     { bothPass: 1, onlyA: 1, onlyB: 0, tasks: 2 },
   );
 });

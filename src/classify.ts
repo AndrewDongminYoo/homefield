@@ -16,7 +16,8 @@ export function makeClassifier(
   const ignored = config.ignore.map((p) => new RegExp(p));
   return {
     // A pattern can describe the file name alone or the whole path.
-    isTestTarget: (path) => targets.some((r) => r.test(basename(path)) || r.test(path)),
+    isTestTarget: (path) =>
+      targets.some((r) => r.test(basename(path)) || r.test(path)),
     // Test patterns win over ignore patterns: a fixture such as
     // tests/fixtures/sample.md is part of the grading material.
     kind: (path) =>

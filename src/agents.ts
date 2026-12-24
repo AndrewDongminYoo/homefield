@@ -49,7 +49,15 @@ export const PRESETS: Record<string, AgentSpec> = {
     parser: "codex-jsonl",
   },
   opencode: {
-    args: ["run", "--format", "json", "--auto", "--model", "{model}", "{prompt}"],
+    args: [
+      "run",
+      "--format",
+      "json",
+      "--auto",
+      "--model",
+      "{model}",
+      "{prompt}",
+    ],
     command: "opencode",
     name: "opencode",
     parser: "opencode-json",
@@ -72,7 +80,11 @@ export function resolveAgent(
   return { ...preset, model: model ?? preset.model, name: spec };
 }
 
-export function buildArgs(agent: AgentSpec, prompt: string, dir: string): string[] {
+export function buildArgs(
+  agent: AgentSpec,
+  prompt: string,
+  dir: string,
+): string[] {
   const out: string[] = [];
   for (const arg of agent.args) {
     if (arg.includes("{model}")) {
@@ -109,7 +121,9 @@ function lastJsonLines(text: string): unknown[] {
 type Json = Record<string, unknown>;
 
 function num(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : undefined;
 }
 
 export function parseClaude(stdout: string): Usage & { error?: string } {
@@ -139,7 +153,10 @@ export function parseClaude(stdout: string): Usage & { error?: string } {
     byModel: models.length > 0 ? byModel : undefined,
     cachedInputTokens: cacheRead,
     costUsd: num(result["total_cost_usd"]),
-    error: result["is_error"] === true ? String(result["subtype"] ?? "error") : undefined,
+    error:
+      result["is_error"] === true
+        ? String(result["subtype"] ?? "error")
+        : undefined,
     inputTokens: (num(usage["input_tokens"]) ?? 0) + cacheRead + cacheCreate,
     models,
     outputTokens: num(usage["output_tokens"]),
@@ -163,7 +180,8 @@ export function parseCodex(stdout: string): Usage & { error?: string } {
       turns += 1;
     }
     if (event["type"] === "turn.failed" || event["type"] === "error") {
-      const detail = (event["error"] as Json | undefined)?.["message"] ?? event["message"];
+      const detail =
+        (event["error"] as Json | undefined)?.["message"] ?? event["message"];
       error = String(detail ?? "turn failed");
     }
   }
@@ -233,7 +251,10 @@ export function parseOutput(
  * in the results. The value is what is configured, not what the server reports.
  */
 export function configuredCodexModel(): string | undefined {
-  const path = join(process.env["CODEX_HOME"] ?? join(homedir(), ".codex"), "config.toml");
+  const path = join(
+    process.env["CODEX_HOME"] ?? join(homedir(), ".codex"),
+    "config.toml",
+  );
   if (!existsSync(path)) return undefined;
   const match = /^model\s*=\s*"([^"]+)"/m.exec(readFileSync(path, "utf8"));
   return match?.[1];
@@ -241,5 +262,7 @@ export function configuredCodexModel(): string | undefined {
 
 export async function agentVersion(agent: AgentSpec): Promise<string> {
   const result = await run(agent.command, ["--version"], { timeoutMs: 15000 });
-  return result.code === 0 ? (result.stdout.trim().split("\n")[0] ?? "unknown") : "unknown";
+  return result.code === 0
+    ? (result.stdout.trim().split("\n")[0] ?? "unknown")
+    : "unknown";
 }

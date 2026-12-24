@@ -57,7 +57,10 @@ test("prompt drops the pull request number and trailers", () => {
   assert.match(prompt, /fix\(cli\): reject directories\n/);
   assert.match(prompt, /A directory path crashed the reader\./);
   assert.doesNotMatch(prompt, /#42|Co-authored-by|Refs/);
-  const prose = buildPrompt("fix: x", "Fixes the crash when the file is empty.\nCloses #9");
+  const prose = buildPrompt(
+    "fix: x",
+    "Fixes the crash when the file is empty.\nCloses #9",
+  );
   assert.match(prose, /Fixes the crash when the file is empty\./);
   assert.doesNotMatch(prose, /Closes/);
 });
@@ -76,7 +79,11 @@ test("buildArgs drops the model flag when no model is requested", () => {
   const plain = buildArgs(resolveAgent("codex"), "do it", "/tmp/x");
   assert.equal(plain.includes("--model"), false);
   assert.deepEqual(plain.slice(-3), ["-C", "/tmp/x", "do it"]);
-  const pinned = buildArgs(resolveAgent("claude:claude-sonnet-5-6"), "do it", "/tmp/x");
+  const pinned = buildArgs(
+    resolveAgent("claude:claude-sonnet-5-6"),
+    "do it",
+    "/tmp/x",
+  );
   assert.deepEqual(pinned.slice(-2), ["--model", "claude-sonnet-5-6"]);
   assert.equal(pinned[1], "do it");
   assert.throws(() => resolveAgent("nope"), /Unknown agent/);
@@ -123,7 +130,8 @@ test("parseCodex sums usage over turns and reports a failed turn", () => {
   assert.equal(usage.error, undefined);
   assert.equal(parseCodex("").error, "no completed turn in output");
   assert.equal(
-    parseCodex('{"type":"turn.failed","error":{"message":"usage limit"}}').error,
+    parseCodex('{"type":"turn.failed","error":{"message":"usage limit"}}')
+      .error,
     "usage limit",
   );
 });
@@ -166,7 +174,10 @@ test("patchStats counts changed lines by kind of file", () => {
     "-a",
     "+b",
   ].join("\n");
-  assert.deepEqual(patchStats(patch, classifier), { sourceLines: 3, testLines: 1 });
+  assert.deepEqual(patchStats(patch, classifier), {
+    sourceLines: 3,
+    testLines: 1,
+  });
 });
 
 test("sizeRatios uses passing runs only", () => {
@@ -189,19 +200,30 @@ test("sizeRatios uses passing runs only", () => {
     { id: "t1", sourceLines: 10 },
     { id: "t2", sourceLines: 10 },
   ] as Task[];
-  const ratios = sizeRatios({ runs, sourceLinesByRun: { r1: 25, r2: 900 }, tasks });
+  const ratios = sizeRatios({
+    runs,
+    sourceLinesByRun: { r1: 25, r2: 900 },
+    tasks,
+  });
   assert.equal(ratios.get("a"), 2.5);
 });
 
 test("failureLine prefers the line that names the failure", () => {
-  const tail = "collected 9 items\nFAILED tests/test_cli.py::test_x - TimeoutExpired\n1 failed, 8 passed";
-  assert.equal(failureLine(tail), "FAILED tests/test_cli.py::test_x - TimeoutExpired");
+  const tail =
+    "collected 9 items\nFAILED tests/test_cli.py::test_x - TimeoutExpired\n1 failed, 8 passed";
+  assert.equal(
+    failureLine(tail),
+    "FAILED tests/test_cli.py::test_x - TimeoutExpired",
+  );
   assert.equal(failureLine("only line"), "only line");
   assert.equal(failureLine(""), "");
 });
 
 test("parseArgs handles the three flag forms", () => {
-  const parsed = parseArgs(["mine", "--repo", "x", "--scan=5", "--open", "--agents", "a,b"], ["open"]);
+  const parsed = parseArgs(
+    ["mine", "--repo", "x", "--scan=5", "--open", "--agents", "a,b"],
+    ["open"],
+  );
   assert.deepEqual(parsed.positional, ["mine"]);
   assert.equal(parsed.flags.get("repo"), "x");
   assert.equal(parsed.flags.get("scan"), "5");
@@ -212,7 +234,9 @@ test("parseArgs handles the three flag forms", () => {
 test("plan alternates which agent goes first", () => {
   const tasks = [{ id: "t1" }, { id: "t2" }] as Task[];
   const agents = [resolveAgent("claude"), resolveAgent("codex")];
-  const order = plan(tasks, agents, 1).map((i) => `${i.task.id}:${i.agent.name}`);
+  const order = plan(tasks, agents, 1).map(
+    (i) => `${i.task.id}:${i.agent.name}`,
+  );
   assert.deepEqual(order, ["t1:codex", "t1:claude", "t2:claude", "t2:codex"]);
 });
 

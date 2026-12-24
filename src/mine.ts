@@ -1,7 +1,18 @@
 import { buildPrompt, makeClassifier } from "./classify.ts";
 import { run } from "./proc.ts";
-import { createSandbox, materialize, overlayTests, runTests } from "./sandbox.ts";
-import type { ChangedFile, FileStatus, RepoConfig, Task, Validation } from "./types.ts";
+import {
+  createSandbox,
+  materialize,
+  overlayTests,
+  runTests,
+} from "./sandbox.ts";
+import type {
+  ChangedFile,
+  FileStatus,
+  RepoConfig,
+  Task,
+  Validation,
+} from "./types.ts";
 
 export interface MineOptions {
   maxFiles: number;
@@ -48,20 +59,47 @@ export function parseNameStatus(text: string): ChangedFile[] {
  * and are checked. File lists use NUL separators, which a commit message
  * cannot contain, so message text can never be read as a file path.
  */
-export async function readHistory(repo: string, scan: number): Promise<RawCommit[]> {
+export async function readHistory(
+  repo: string,
+  scan: number,
+): Promise<RawCommit[]> {
   const log = await run(
     "git",
-    ["-C", repo, "log", "--no-merges", "--max-count", String(scan), "--format=%H %P"],
+    [
+      "-C",
+      repo,
+      "log",
+      "--no-merges",
+      "--max-count",
+      String(scan),
+      "--format=%H %P",
+    ],
     { maxBytes: 64 * 1024 * 1024 },
   );
   if (log.code !== 0) throw new Error(`git log failed: ${log.stderr}`);
   const commits: RawCommit[] = [];
   for (const line of log.stdout.split("\n")) {
     const [sha, ...parents] = line.trim().split(" ");
-    if (!sha || !HASH.test(sha) || parents.length !== 1 || !HASH.test(parents[0]!)) continue;
+    if (
+      !sha ||
+      !HASH.test(sha) ||
+      parents.length !== 1 ||
+      !HASH.test(parents[0]!)
+    )
+      continue;
     const tree = await run(
       "git",
-      ["-C", repo, "diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "-z", sha],
+      [
+        "-C",
+        repo,
+        "diff-tree",
+        "--no-commit-id",
+        "--name-status",
+        "--no-renames",
+        "-r",
+        "-z",
+        sha,
+      ],
       { maxBytes: 64 * 1024 * 1024 },
     );
     if (tree.code !== 0) continue;
@@ -78,7 +116,10 @@ export async function readHistory(repo: string, scan: number): Promise<RawCommit
 }
 
 /** Fill in the date and message of a commit. Called only for candidates. */
-export async function readMessage(repo: string, commit: RawCommit): Promise<void> {
+export async function readMessage(
+  repo: string,
+  commit: RawCommit,
+): Promise<void> {
   const result = await run("git", [
     "-C",
     repo,
@@ -110,7 +151,8 @@ async function sourceLineCount(
   let total = 0;
   for (const line of result.stdout.split("\n")) {
     const match = /^(\d+)\t(\d+)\t(.+)$/.exec(line);
-    if (match && sourceFiles.has(match[3]!)) total += Number(match[1]) + Number(match[2]);
+    if (match && sourceFiles.has(match[3]!))
+      total += Number(match[1]) + Number(match[2]);
   }
   return total;
 }
@@ -128,7 +170,9 @@ export async function findCandidates(
   const tasks: Task[] = [];
   for (const commit of await readHistory(repo, options.scan)) {
     if (commit.parents.length !== 1) continue;
-    const testFiles = commit.files.filter((f) => classifier.kind(f.path) === "test");
+    const testFiles = commit.files.filter(
+      (f) => classifier.kind(f.path) === "test",
+    );
     const sourceFiles = commit.files
       .filter((f) => classifier.kind(f.path) === "source")
       .map((f) => f.path);
@@ -137,8 +181,15 @@ export async function findCandidates(
       .map((f) => f.path);
     if (testTargets.length === 0 || sourceFiles.length === 0) continue;
     if (sourceFiles.length + testFiles.length > options.maxFiles) continue;
-    const sourceLines = await sourceLineCount(repo, commit.sha, new Set(sourceFiles));
-    if (sourceLines < options.minSourceLines || sourceLines > options.maxSourceLines) {
+    const sourceLines = await sourceLineCount(
+      repo,
+      commit.sha,
+      new Set(sourceFiles),
+    );
+    if (
+      sourceLines < options.minSourceLines ||
+      sourceLines > options.maxSourceLines
+    ) {
       continue;
     }
     await readMessage(repo, commit);
@@ -182,7 +233,9 @@ export async function validateTask(
         checkedAt,
         failToPass: false,
         parentExit: before.exit,
-        reason: before.setupFailed ? "setup failed at parent" : "timeout at parent",
+        reason: before.setupFailed
+          ? "setup failed at parent"
+          : "timeout at parent",
         targetExit: null,
       };
     }
@@ -195,14 +248,17 @@ export async function validateTask(
         targetExit: null,
       };
     }
-    for (const path of task.sourceFiles) await materialize(repo, task.sha, path, sandbox.dir);
+    for (const path of task.sourceFiles)
+      await materialize(["-C", repo], task.sha, path, sandbox.dir);
     const after = await runTests(config, task, sandbox.dir, timeoutMs);
     if (after.setupFailed || after.timedOut) {
       return {
         checkedAt,
         failToPass: false,
         parentExit: before.exit,
-        reason: after.setupFailed ? "setup failed at target" : "timeout at target",
+        reason: after.setupFailed
+          ? "setup failed at target"
+          : "timeout at target",
         targetExit: after.exit,
       };
     }
@@ -211,7 +267,9 @@ export async function validateTask(
       checkedAt,
       failToPass: ok,
       parentExit: before.exit,
-      reason: ok ? undefined : "tests do not pass with the commit's source changes",
+      reason: ok
+        ? undefined
+        : "tests do not pass with the commit's source changes",
       targetExit: after.exit,
     };
   } finally {

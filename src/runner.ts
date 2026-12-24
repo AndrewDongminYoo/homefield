@@ -8,17 +8,25 @@ import {
 import { makeClassifier, specPrompt } from "./classify.ts";
 import { run, shell, tail } from "./proc.ts";
 import {
+  compareTrees,
+  createGradingDir,
   createSandbox,
-  diffAgainstBaseline,
+  initAgentRepo,
   overlayTests,
-  restoreTestSide,
+  recordTree,
   runTests,
   sandboxEnv,
-  snapshot,
   testCommand,
 } from "./sandbox.ts";
 import type { Store } from "./store.ts";
-import type { AgentSpec, Mode, Outcome, RepoConfig, RunRecord, Task } from "./types.ts";
+import type {
+  AgentSpec,
+  Mode,
+  Outcome,
+  RepoConfig,
+  RunRecord,
+  Task,
+} from "./types.ts";
 
 export interface RunPlanItem {
   agent: AgentSpec;
@@ -78,7 +86,10 @@ export async function execute(
     trial,
   };
   // What is known so far. A failure of the harness itself keeps these values.
-  let partial: Pick<RunRecord, "agentMs" | "diff" | "patch" | "transcript" | "usage"> = {
+  let partial: Pick<
+    RunRecord,
+    "agentMs" | "diff" | "patch" | "transcript" | "usage"
+  > = {
     agentMs: 0,
     diff: NO_DIFF,
     usage: { models: [] },
@@ -96,28 +107,42 @@ export async function execute(
     testTail,
   });
 
-  let sandbox: Awaited<ReturnType<typeof createSandbox>> | undefined;
+  const cleanup: (() => void)[] = [];
   try {
-    sandbox = await createSandbox(options.repo, task.parent);
+    const sandbox = await createSandbox(options.repo, task.parent);
+    cleanup.push(sandbox.dispose);
     const dir = sandbox.dir;
     const env = sandboxEnv(dir, agent.dropEnv);
 
     // Dependencies are installed before the agent starts, so that install
     // time is not charged to the agent and its own test runs work.
     if (config.setup) {
-      const setup = await shell(config.setup, { cwd: dir, env, timeoutMs: options.testTimeoutMs });
+      const setup = await shell(config.setup, {
+        cwd: dir,
+        env,
+        timeoutMs: options.testTimeoutMs,
+      });
       if (setup.code !== 0) {
-        return finish("setup-error", setup.code, tail(`${setup.stdout}\n${setup.stderr}`, 20));
+        return finish(
+          "setup-error",
+          setup.code,
+          tail(`${setup.stdout}\n${setup.stderr}`, 20),
+        );
       }
     }
     let prompt = task.prompt;
     if (mode === "spec") {
       await overlayTests(options.repo, task.sha, task.testFiles, dir);
-      prompt = specPrompt(task.prompt, task.testTargets, testCommand(config, task));
+      prompt = specPrompt(
+        task.prompt,
+        task.testTargets,
+        testCommand(config, task),
+      );
     }
-    // Setup output and, in spec mode, the tests are part of the starting
-    // point, so the recorded diff holds only what the agent changed.
-    const start = await snapshot(dir, "start");
+    // The starting point is recorded where the agent cannot change it. In
+    // spec mode it includes the tests, so the diff holds only the agent's work.
+    const before = await recordTree(sandbox);
+    await initAgentRepo(dir);
 
     const agentRun = await run(agent.command, buildArgs(agent, prompt, dir), {
       cwd: dir,
@@ -128,19 +153,26 @@ export async function execute(
     const { error, ...usage } = parseOutput(agent, agentRun.stdout);
     if (usage.models.length === 0) {
       const fallback =
-        agent.model ?? (agent.parser === "codex-jsonl" ? configuredCodexModel() : undefined);
+        agent.model ??
+        (agent.parser === "codex-jsonl" ? configuredCodexModel() : undefined);
       if (fallback) usage.models = [`${fallback} (configured)`];
     }
-    const diff = await diffAgainstBaseline(dir, start);
+    const after = await recordTree(sandbox);
+    const change = await compareTrees(sandbox, before, after);
     partial = {
       agentMs: agentRun.ms,
-      diff: { added: diff.added, deleted: diff.deleted, files: diff.files },
-      patch: diff.files > 0 ? store.savePatch(runId, diff.patch) : undefined,
+      diff: {
+        added: change.added,
+        deleted: change.deleted,
+        files: change.files,
+      },
+      patch:
+        change.files > 0 ? store.savePatch(runId, change.patch) : undefined,
       transcript: store.saveTranscript(runId, agentRun.stdout, agentRun.stderr),
       usage,
     };
 
-    if (diff.files === 0) {
+    if (change.files === 0) {
       if (agentRun.timedOut) return finish("timeout", null, "");
       return finish(
         agentRun.code === 0 && !error ? "no-change" : "agent-error",
@@ -150,10 +182,24 @@ export async function execute(
     }
 
     // A partial change is still graded: an agent that ran out of time or
-    // exited with an error may have finished the work.
-    await restoreTestSide(dir, start, makeClassifier(config));
-    await overlayTests(options.repo, task.sha, task.testFiles, dir);
-    const tests = await runTests(config, task, dir, options.testTimeoutMs);
+    // exited with an error may have finished the work. Grading uses a new
+    // directory: the starting tree, the agent's changes outside the test
+    // side, and the original tests.
+    const grading = await createGradingDir(
+      sandbox,
+      before,
+      after,
+      change.paths,
+      makeClassifier(config),
+    );
+    cleanup.push(grading.dispose);
+    await overlayTests(options.repo, task.sha, task.testFiles, grading.dir);
+    const tests = await runTests(
+      config,
+      task,
+      grading.dir,
+      options.testTimeoutMs,
+    );
     if (tests.setupFailed || tests.timedOut) {
       // The harness could not get a verdict. This says nothing about the change.
       return finish("grade-error", tests.exit, tests.output);
@@ -166,8 +212,12 @@ export async function execute(
     );
   } catch (error) {
     // One broken run must not lose the batch or the cost already spent on it.
-    return finish("grade-error", null, error instanceof Error ? error.message : String(error));
+    return finish(
+      "grade-error",
+      null,
+      error instanceof Error ? error.message : String(error),
+    );
   } finally {
-    if (!options.keepSandbox) sandbox?.dispose();
+    if (!options.keepSandbox) for (const dispose of cleanup) dispose();
   }
 }
