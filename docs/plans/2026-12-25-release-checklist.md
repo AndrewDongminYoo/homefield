@@ -1,7 +1,7 @@
 # Release checklist for 0.1.0
 
-Status: not started.
-Every step below publishes something under the owner's name, so none of them has been run.
+Status: in progress. See the progress section at the end.
+Every step below publishes something under the owner's name, so each one runs only after the owner approves it.
 
 ## Before publishing
 
@@ -71,3 +71,11 @@ Count what the hypothesis file asks for:
 - repositories on which strangers report 10 or more confirmed tasks,
 - reports that other people post,
 - people who ask about the Team features.
+
+## Progress, 2026-12-25
+
+- Done: the repository is public at <https://github.com/AndrewDongminYoo/homefield>, `main` is pushed, rebase merge is off and merged branches are deleted.
+- Done: the first CI run on `main` passed.
+- Before the push, the example report was written again without machine paths, and the earlier commits that held it were rewritten for the same reason.
+- Not done: the package is not on the npm registry, the landing page is not deployed, and nothing is announced.
+- Open: how the Team code is licensed.

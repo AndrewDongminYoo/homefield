@@ -53,7 +53,7 @@ Node.js 24 or later is required.
 The package has no runtime dependencies.
 
 ```bash
-git clone <this repository>
+git clone https://github.com/AndrewDongminYoo/homefield.git
 cd homefield
 pnpm install
 pnpm build
