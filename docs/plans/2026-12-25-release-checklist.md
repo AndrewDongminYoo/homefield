@@ -87,3 +87,24 @@ Count what the hypothesis file asks for:
   Before the first tag, the package settings on npmjs.com need a trusted publisher: this repository, the workflow file name `publish.yml`, no environment, and direct `npm publish` allowed.
   A new configuration expires unless a publish succeeds within two days.
 - Next: tag `v0.1.1` to publish the Korean README, the cost column and the Antigravity agent.
+
+## Progress, 2026-12-25, 0.1.2
+
+- Done: `homefield@0.1.1` is on the npm registry, published by the `publish.yml` workflow from the tag `v0.1.1`.
+- Prepared: `package.json` is at 0.1.2.
+  The tag `v0.1.2` publishes it.
+- 0.1.2 holds corrections only:
+  - An interrupted batch records no result, and an unknown flag or a bad count stops the command before an agent starts.
+  - A reader that closes the pipe early, as in `homefield doctor | head -2`, no longer crashes the program.
+  - A change that kills its own test run is graded as a failure.
+  - A `homefield.json` that cannot be used is an error: a file that does not parse, an empty `setup`, a custom agent without `parser`, or a pattern that does not compile.
+  - The Codex default model is read from the root table of its configuration only.
+  - The sandbox checks out the whole commit tree, and git variables that the calling process inherited do not select the repository.
+  - `drift` compares task by task with an exact test.
+    With one run for each task and period, thin data gives "stable" more often than before.
+    The report column is "Exact test, by task".
+- Verified: `pnpm check` passes 78 tests and `trunk check --all --no-fix` reports no issues.
+  The packed tarball holds 21 files.
+  From a clean install of it, `homefield doctor | head -2` exits with 0 and writes nothing to standard error; the same command from `homefield@0.1.1` stops with `write EPIPE`.
+- Not changed: `examples/first-run/report.html` is the output of the first run and keeps the earlier column name "Fisher exact".
+- Not verified: repositories that use LFS or other filter drivers, and a repository with `core.fsmonitor=true`.
