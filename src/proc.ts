@@ -26,7 +26,8 @@ const liveGroups = new Set<number>();
 export function killAllChildren(): void {
   for (const pid of liveGroups) {
     try {
-      process.kill(-pid, "SIGKILL");
+      // SIGTERM, so that a nested homefield process can stop its own agents.
+      process.kill(-pid, "SIGTERM");
     } catch {
       // The group is already gone.
     }

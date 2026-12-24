@@ -74,6 +74,29 @@ Test them in this order, cheapest first.
   The tool starts each vendor's own command line program under the user's own account, in the way the vendor documents for automation.
   Check each vendor's current terms before offering a hosted service.
 
+## What exists today
+
+- Core: all five commands, measured on three repositories (see `first-runs.md`).
+- Team: `nightly`, `schedule` and `license` are implemented and tested.
+  Shared history across machines and pull request comments are not built.
+- License keys: Ed25519 signed, checked offline.
+  `scripts/issue-license.ts` issues a key; the signing key is kept outside the repository.
+- No payment flow, no hosted service, no customer.
+
+## Open decision: how the Team code is licensed
+
+The whole repository is Apache-2.0 today.
+Under that license anyone may remove the license check, so the key is a convenience for honest buyers and not a technical barrier.
+Two options, to decide before the repository is published:
+
+1. Keep everything Apache-2.0 and sell the key as the supported way to run Team features.
+   Simple, friendly to adoption, and weak against a buyer who does not want to pay.
+1. Move `src/team.ts` and `src/license.ts` into a separate package under a commercial or source-available license before publishing.
+   Stronger, and it needs a license text that a lawyer has read.
+
+The recommendation is option 1 for the first release.
+The measured risk for this kind of tool is that nobody uses it, not that users avoid paying.
+
 ## Next steps
 
 1. Run the first measurements on three repositories and write them down with their limits.

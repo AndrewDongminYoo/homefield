@@ -1,10 +1,26 @@
 #!/usr/bin/env node
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { renderHtml, renderMarkdown } from "./report.ts";
 import { drift, estimateCost } from "./stats.ts";
 import { flagNumber, flagString, parseArgs } from "./args.ts";
 import type { Parsed } from "./args.ts";
+import { checkLicense, currentLicense, storeLicense } from "./license.ts";
+import {
+  cronLine,
+  hasChange,
+  LAUNCHD_LABEL,
+  launchdPlist,
+  loadPortfolio,
+  needsLicense,
+  nextTrial,
+  nightMessage,
+  parseTime,
+  postWebhook,
+  rotate,
+} from "./team.ts";
+import type { NightResult, Portfolio } from "./team.ts";
 import { loadConfig } from "./config.ts";
 import {
   DEFAULT_MINE_OPTIONS,
@@ -36,6 +52,13 @@ Usage:
   homefield show    <run id>          Print one run with its test output and patch.
   homefield drift   [--window-days 7] [--mode spec]
                                       Exit 3 when an agent regressed or changed model.
+
+Team:
+  homefield nightly  --portfolio homefield.portfolio.json
+                                      Run tonight's sample in every repository, report, alert.
+  homefield schedule --portfolio <file> [--at 03:00] [--install]
+                                      Print or install the daily job.
+  homefield license  install <key> | status
 
 Common flags:
   --repo <dir>      Repository to benchmark. Default: current directory.
@@ -129,6 +152,124 @@ async function report(
   return 0;
 }
 
+/** Run tonight's sample in every repository, then report and alert. */
+async function nightly(portfolio: Portfolio): Promise<number> {
+  const startedAt = new Date().toISOString();
+  const self = process.argv[1]!;
+  const results: NightResult[] = [];
+  const sources: ReportSource[] = [];
+  for (const dir of portfolio.repos) {
+    const root = await repoRoot(dir);
+    const store = new Store(defaultDataDir(root));
+    if (!store.loadTasks().some((t) => t.validation?.failToPass)) {
+      log(`${basename(root)}: no tasks yet, mining`);
+      await run(process.execPath, [self, "mine", "--repo", root]);
+    }
+    log(
+      `${basename(root)}: running ${portfolio.tasks} tasks with ${portfolio.agents}`,
+    );
+    const child = await run(
+      process.execPath,
+      [
+        self,
+        "run",
+        "--repo",
+        root,
+        "--agents",
+        portfolio.agents,
+        "--mode",
+        portfolio.mode,
+        "--tasks",
+        String(portfolio.tasks),
+        "--rotate",
+        "--next-trial",
+      ],
+      { timeoutMs: 8 * 3600_000 },
+    );
+    if (child.code !== 0)
+      log(
+        `${basename(root)}: run ended with ${child.code}: ${child.stderr.slice(-400)}`,
+      );
+    const runs = store.loadRuns();
+    results.push({
+      drift: drift(
+        runs.filter((r) => (r.mode ?? "blind") === portfolio.mode),
+        {
+          alpha: 0.05,
+          baselineDays: 28,
+          minRuns: 5,
+          now: new Date(),
+          windowDays: 7,
+        },
+      ),
+      repo: basename(root),
+      runs: runs.filter((r) => r.startedAt >= startedAt),
+    });
+    sources.push({ repo: root, store });
+  }
+  mkdirSync(portfolio.reportDir, { recursive: true });
+  const out = join(
+    portfolio.reportDir,
+    `homefield-${startedAt.slice(0, 10)}.html`,
+  );
+  await report({ flags: new Map([["out", out]]), positional: [] }, sources);
+  const message = nightMessage(results, out);
+  log(message);
+  if (
+    portfolio.webhook &&
+    (portfolio.notify === "always" || hasChange(results))
+  ) {
+    try {
+      await postWebhook(portfolio.webhook, message);
+    } catch (error) {
+      log(
+        `The webhook was not reached: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  return hasChange(results) ? 3 : 0;
+}
+
+/** Print, or with --install write, the job that runs `nightly` every day. */
+function schedule(parsed: Parsed, portfolioFile: string): number {
+  const { hour, minute } = parseTime(flagString(parsed, "at") ?? "03:00");
+  const cli = resolve(process.argv[1]!);
+  if (process.platform !== "darwin") {
+    process.stdout.write(
+      `${cronLine({ cli, hour, minute, node: process.execPath, portfolio: portfolioFile })}\n`,
+    );
+    log("Add this line with `crontab -e`.");
+    return 0;
+  }
+  const logDir = join(homedir(), "Library", "Logs", "homefield");
+  const plist = launchdPlist({
+    cli,
+    hour,
+    logDir,
+    minute,
+    node: process.execPath,
+    path: process.env["PATH"] ?? "/usr/bin:/bin",
+    portfolio: portfolioFile,
+  });
+  if (!parsed.flags.has("install")) {
+    process.stdout.write(plist);
+    log("Add --install to write this to ~/Library/LaunchAgents.");
+    return 0;
+  }
+  const target = join(
+    homedir(),
+    "Library",
+    "LaunchAgents",
+    `${LAUNCHD_LABEL}.plist`,
+  );
+  mkdirSync(logDir, { recursive: true });
+  writeFileSync(target, plist);
+  log(`wrote ${target}`);
+  log(`start it with: launchctl bootstrap gui/$(id -u) ${target}`);
+  log(`stop it with:  launchctl bootout gui/$(id -u)/${LAUNCHD_LABEL}`);
+  return 0;
+}
+
 /** On Ctrl-C, stop the agents and remove the sandboxes before leaving. */
 function installInterruptHandler(): void {
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -153,6 +294,9 @@ async function main(): Promise<number> {
     "help",
     "keep",
     "resume",
+    "rotate",
+    "next-trial",
+    "install",
   ]);
   if (
     !command ||
@@ -178,6 +322,50 @@ async function main(): Promise<number> {
       `${git.code === 0 ? "ok     " : "missing"} git       ${git.stdout.trim()}\n`,
     );
     return ok && git.code === 0 ? 0 : 1;
+  }
+
+  if (command === "license") {
+    const [action, key] = parsed.positional;
+    if (action === "install" && key) {
+      const check = checkLicense(key);
+      if (!check.ok) {
+        log(`This key was not accepted: ${check.reason}.`);
+        return 1;
+      }
+      log(
+        `Team license for ${check.payload.licensee} saved to ${storeLicense(key)}`,
+      );
+      return 0;
+    }
+    const check = currentLicense();
+    if (!check.ok) {
+      process.stdout.write(`No valid Team license: ${check.reason}.\n`);
+      return 1;
+    }
+    process.stdout.write(
+      `Team license: ${check.payload.licensee}, ${check.payload.seats} seats, valid through ${check.payload.expires}\n`,
+    );
+    return 0;
+  }
+
+  if (command === "nightly" || command === "schedule") {
+    const file = resolve(
+      flagString(parsed, "portfolio") ?? "homefield.portfolio.json",
+    );
+    const portfolio = loadPortfolio(file);
+    if (needsLicense(portfolio)) {
+      const check = currentLicense();
+      if (!check.ok) {
+        log(
+          `A portfolio with several repositories or a webhook is a Team feature, and ${check.reason}.\n` +
+            "Install a key with: homefield license install <key>\n" +
+            "One repository without a webhook runs without a license.",
+        );
+        return 4;
+      }
+    }
+    if (command === "schedule") return schedule(parsed, file);
+    return nightly(portfolio);
   }
 
   const repoList = flagString(parsed, "repos");
@@ -269,7 +457,11 @@ async function main(): Promise<number> {
     let tasks = store.loadTasks().filter((t) => t.validation?.failToPass);
     if (only)
       tasks = tasks.filter((t) => only.some((id) => t.id.startsWith(id)));
-    tasks = tasks.slice(0, flagNumber(parsed, "tasks", 5));
+    // --rotate walks through all tasks over successive days; without it
+    // the first tasks are used.
+    tasks = parsed.flags.has("rotate")
+      ? rotate(tasks, flagNumber(parsed, "tasks", 5), new Date())
+      : tasks.slice(0, flagNumber(parsed, "tasks", 5));
     if (tasks.length === 0) {
       log("No gradable tasks. Run `homefield mine` first.");
       return 1;
@@ -280,6 +472,18 @@ async function main(): Promise<number> {
       return 2;
     }
     let items = plan(tasks, agents, flagNumber(parsed, "trials", 1));
+    if (parsed.flags.has("next-trial")) {
+      // A scheduled run repeats tasks: give each run the next free trial number.
+      const recordedRuns = store.loadRuns();
+      for (const item of items) {
+        item.trial = nextTrial(
+          recordedRuns,
+          item.task.id,
+          item.agent.name,
+          mode,
+        );
+      }
+    }
     if (parsed.flags.has("resume")) {
       // Continue an interrupted batch: skip what the log already holds.
       const recorded = new Set(

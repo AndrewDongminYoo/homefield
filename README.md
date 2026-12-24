@@ -165,6 +165,46 @@ homefield drift --repo ~/code/my-project || echo "agent performance changed"
 `claude` reports every model that served a request, with the cost of each, so a fallback to another model or a subagent on a different model shows up in the report.
 `codex` does not print the model in its event stream; `homefield` records the configured default and marks it `(configured)`.
 
+## Team: one nightly job for all your repositories
+
+`homefield nightly` runs a small sample of tasks in every repository of a portfolio, writes one dated report, and posts to a webhook when an agent regressed or started to report a different model.
+
+```json
+{
+  "repos": ["~/code/api", "~/code/app", "~/code/billing"],
+  "agents": "claude,codex",
+  "tasks": 3,
+  "mode": "spec",
+  "reportDir": "~/homefield-reports",
+  "webhook": "https://hooks.slack.com/services/...",
+  "notify": "changes"
+}
+```
+
+```bash
+homefield nightly  --portfolio homefield.portfolio.json
+homefield schedule --portfolio homefield.portfolio.json --at 03:00 --install
+```
+
+- Each night takes the next tasks in rotation, so a week covers the whole task list, and every repeat of a task gets the next trial number.
+- A repository without tasks is mined first.
+- `schedule` writes a launchd job on macOS and prints a cron line elsewhere.
+  It does not start the job; it prints the command that does.
+- The webhook receives a JSON body with a `text` field, which Slack and compatible services accept.
+- The exit status is 3 when something changed, as with `drift`.
+
+One repository without a webhook runs without a license.
+Several repositories, or a webhook, need a Team license key:
+
+```bash
+homefield license install HF1....
+homefield license status
+```
+
+The key is checked on your machine with a public key that is built in.
+Nothing is sent anywhere.
+In CI, put the key in the `HOMEFIELD_LICENSE` environment variable.
+
 ## What the numbers do not say
 
 - **Commit messages are written after the work.**

@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -401,6 +402,80 @@ test("an agent that runs past the limit is recorded as a timeout", async () => {
   );
   assert.equal(slow.outcome, "timeout");
   assert.ok(slow.agentMs < 10_000);
+});
+
+test("nightly mines, runs, numbers the trials and writes a dated report", () => {
+  const home = mkdtempSync(join(tmpdir(), "homefield-night-"));
+  try {
+    // A custom agent from the repository's own configuration stands in for a model.
+    writeFileSync(
+      join(repo, "homefield.json"),
+      JSON.stringify({
+        agents: {
+          good: {
+            args: [
+              "-c",
+              "printf '\\nexport function mul(a, b) { return a * b; }\\n' >> calc.mjs",
+            ],
+            command: "/bin/sh",
+            name: "good",
+            parser: "text",
+          },
+        },
+        setup: null,
+        test: "node --test {files}",
+      }),
+    );
+    const portfolio = join(home, "portfolio.json");
+    writeFileSync(
+      portfolio,
+      JSON.stringify({
+        agents: "good",
+        reportDir: join(home, "reports"),
+        repos: [repo],
+        tasks: 1,
+      }),
+    );
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOMEFIELD_HOME: join(home, "data"),
+      XDG_CONFIG_HOME: join(home, "config"),
+    };
+    delete env["HOMEFIELD_LICENSE"];
+    delete env["NODE_TEST_CONTEXT"];
+    const night = () =>
+      execFileSync(
+        process.execPath,
+        ["src/cli.ts", "nightly", "--portfolio", portfolio],
+        {
+          encoding: "utf8",
+          env,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+    night();
+    night();
+    const [dataDir] = readdirSync(join(home, "data"));
+    const runs = readFileSync(
+      join(home, "data", dataDir!, "runs.jsonl"),
+      "utf8",
+    )
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { outcome: string; trial: number });
+    assert.deepEqual(
+      runs.map((r) => [r.outcome, r.trial]),
+      [
+        ["pass", 1],
+        ["pass", 2],
+      ],
+    );
+    const reports = readdirSync(join(home, "reports"));
+    assert.equal(reports.length, 1);
+    assert.match(reports[0]!, /^homefield-\d{4}-\d{2}-\d{2}\.html$/);
+  } finally {
+    rmSync(home, { force: true, recursive: true });
+  }
 });
 
 test("the report renders the recorded runs", () => {
