@@ -307,14 +307,20 @@ export function parseOutput(
  * requested, read the configured default so that a change of default shows up
  * in the results. The value is what is configured, not what the server reports.
  */
-export function configuredCodexModel(): string | undefined {
-  const path = join(
+export function configuredCodexModel(
+  path = join(
     process.env["CODEX_HOME"] ?? join(homedir(), ".codex"),
     "config.toml",
-  );
+  ),
+): string | undefined {
   if (!existsSync(path)) return undefined;
-  const match = /^model\s*=\s*"([^"]+)"/m.exec(readFileSync(path, "utf8"));
-  return match?.[1];
+  // Only the root table holds the default. A `model` key below the first
+  // table header belongs to a profile or a provider. A header is a whole
+  // line; a line of an array or of a string that starts with `[` is not one.
+  const header = /^[ \t]*\[\[?[\w."' -]+\]\]?[ \t]*(#.*)?$/m;
+  const root = readFileSync(path, "utf8").split(header)[0] ?? "";
+  const match = /^[ \t]*model[ \t]*=[ \t]*(["'])([^"'\n]+)\1/m.exec(root);
+  return match?.[2];
 }
 
 export async function agentVersion(agent: AgentSpec): Promise<string> {

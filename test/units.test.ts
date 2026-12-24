@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   buildArgs,
+  configuredCodexModel,
   parseAgy,
   parseClaude,
   parseCodex,
@@ -180,6 +181,34 @@ test("parseOpencode sums the step_finish events", () => {
   assert.equal(usage.costUsd, 0.25);
   assert.equal(usage.turns, 2);
   assert.equal(parseOpencode("").error, "no finished step in output");
+});
+
+test("configuredCodexModel reads the root table only", () => {
+  const dir = mkdtempSync(join(tmpdir(), "homefield-codex-"));
+  try {
+    const path = join(dir, "config.toml");
+    assert.equal(configuredCodexModel(path), undefined);
+    writeFileSync(
+      path,
+      'approval = "never"\nmodel = "top"\n\n[profiles.fast]\nmodel = "inner"\n',
+    );
+    assert.equal(configuredCodexModel(path), "top");
+    writeFileSync(
+      path,
+      'approval = "never"\n\n[profiles.fast]\nmodel = "inner"\n',
+    );
+    assert.equal(configuredCodexModel(path), undefined);
+    writeFileSync(path, "model = 'quoted'\n");
+    assert.equal(configuredCodexModel(path), "quoted");
+    // Lines that start with `[` and are not table headers.
+    writeFileSync(
+      path,
+      'matrix = [\n[1, 2],\n]\nnote = """\n[draft] text\n"""\nmodel = "late"\n',
+    );
+    assert.equal(configuredCodexModel(path), "late");
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
 });
 
 test("patchStats counts changed lines by kind of file", () => {
