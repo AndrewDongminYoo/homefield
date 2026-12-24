@@ -109,6 +109,12 @@ export interface RunRecord {
   outcome: Outcome;
   /** File name of the saved patch, relative to the data directory. */
   patch?: string;
+  /**
+   * True when the agent's output names the path of the original repository.
+   * The original holds the target commit, so such a run may have seen the
+   * answer. Computed when a report is written; not stored.
+   */
+  readOriginal?: boolean;
   requestedModel?: string;
   runId: string;
   startedAt: string;

@@ -24,6 +24,11 @@ lint:
           enabled: true
           # New upstream releases can make unchanged workflow pins outdated.
           cache_results: false
+  ignore:
+    # Written by `homefield report`; formatting it would change a generated file.
+    - linters: [prettier]
+      paths:
+        - examples/**/report.html
   enabled:
     - actionlint@1.17.0
     - git-diff-check

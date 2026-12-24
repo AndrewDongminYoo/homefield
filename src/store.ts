@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -27,7 +28,10 @@ export class Store {
   readonly dir: string;
   constructor(dir: string) {
     this.dir = dir;
-    mkdirSync(join(dir, "patches"), { recursive: true });
+    // Patches and transcripts can hold anything the agent read, so the
+    // data is readable by its owner only.
+    mkdirSync(join(dir, "patches"), { mode: 0o700, recursive: true });
+    chmodSync(dir, 0o700);
   }
 
   private get tasksPath(): string {
@@ -56,18 +60,30 @@ export class Store {
   }
 
   appendRun(record: RunRecord): void {
-    appendFileSync(this.runsPath, `${JSON.stringify(record)}\n`);
+    appendFileSync(this.runsPath, `${JSON.stringify(record)}\n`, {
+      mode: 0o600,
+    });
   }
 
   /** Keep what the agent printed, so that a failed run can be read afterwards. */
   saveTranscript(runId: string, stdout: string, stderr: string): string {
     const name = join("transcripts", `${runId}.log`);
-    mkdirSync(join(this.dir, "transcripts"), { recursive: true });
+    mkdirSync(join(this.dir, "transcripts"), { mode: 0o700, recursive: true });
     writeFileSync(
       join(this.dir, name),
-      `${stdout}\n--- stderr ---\n${stderr}\n`,
+      `${stdout}
+--- stderr ---
+${stderr}
+`,
+      { mode: 0o600 },
     );
     return name;
+  }
+
+  readTranscript(record: Pick<RunRecord, "transcript">): string | undefined {
+    if (!record.transcript) return undefined;
+    const path = join(this.dir, record.transcript);
+    return existsSync(path) ? readFileSync(path, "utf8") : undefined;
   }
 
   readPatch(record: Pick<RunRecord, "patch">): string | undefined {
@@ -78,7 +94,7 @@ export class Store {
 
   savePatch(runId: string, patch: string): string {
     const name = join("patches", `${runId}.patch`);
-    writeFileSync(join(this.dir, name), patch);
+    writeFileSync(join(this.dir, name), patch, { mode: 0o600 });
     return name;
   }
 }

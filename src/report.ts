@@ -225,7 +225,10 @@ function matrix(
               ]
                 .filter(Boolean)
                 .join(" · ");
-              return `<span class="chip ${r.outcome}" title="${esc(detail)}">${OUTCOME_LABEL[r.outcome]}<small>${seconds(r.agentMs)}</small></span>`;
+              const mark = r.readOriginal
+                ? `<b class="flag" title="The agent's output names the original repository, which holds the answer.">read original</b>`
+                : "";
+              return `<span class="chip ${r.outcome}" title="${esc(detail)}">${OUTCOME_LABEL[r.outcome]}<small>${seconds(r.agentMs)}</small>${mark}</span>`;
             })
             .join("");
           return `<td class="cell">${chips}</td>`;
@@ -513,6 +516,15 @@ footer { color: var(--muted); font: 12.5px/1.5 var(--mono); border-top: 1px soli
 @media (max-width: 520px) { th, td { padding: 10px 12px; } .rate { min-width: 200px; } }
 `;
 
+function originalNote(runs: readonly RunRecord[]): string {
+  const marked = runs.filter((r) => r.readOriginal);
+  if (marked.length === 0) return "";
+  const byAgent = [...Map.groupBy(marked, (r) => r.agent)]
+    .map(([agent, list]) => `${esc(agent)} ${list.length}`)
+    .join(", ");
+  return `<p class="quiet"><b class="flag">${marked.length} run${marked.length === 1 ? "" : "s"} read the original repository</b> (${byAgent}). The answer is in its history, so read those transcripts before you trust the result.</p>`;
+}
+
 const MODE_TITLE: Record<Mode, string> = {
   blind: "Given only the commit message",
   spec: "Given the failing tests",
@@ -557,6 +569,7 @@ function modeSection(mode: Mode, input: ReportInput): string {
     <p>${MODE_NOTE[mode]}</p>
     ${leaderboard(summaries, sizeRatios({ ...input, runs }))}
     ${pairItems ? `<ul class="pairs">${pairItems}</ul>` : ""}
+    ${originalNote(runs)}
     ${byRepository(input.tasks, runs, agents)}
     <h3>Task by task</h3>
     ${matrix(input.tasks, runs, agents)}
@@ -658,6 +671,7 @@ export function renderHtml(input: ReportInput): string {
       <li>If a repository is public, a model may have seen these commits in training. The comparison is most trustworthy on private code.</li>
       <li>Passing the original tests does not prove the change is what a reviewer would merge. Read the saved patches before you decide.</li>
       <li>Each agent ran with the owner's own configuration: instruction files, hooks, skills and default model. The result describes the agent as it is used here.</li>
+      <li>The checkout holds no history, but the original repository is on the same machine. A run marked <b class="flag">read original</b> named its path, for example through a rule in your own agent setup that looks up project notes. Such a run may have seen the answer; judge it from its transcript.</li>
       <li>A run that ended without a verdict, such as a usage limit or a broken setup, is shown but left out of every rate.</li>
       <li>Intervals treat every run as independent. Repeated trials of one task are not, so with several trials the true uncertainty is wider than shown.</li>
       <li>Cost is the figure that the agent itself printed. Agents that print no cost show n/a, and subscription plans do not bill these amounts.</li>

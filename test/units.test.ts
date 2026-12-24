@@ -8,7 +8,8 @@ import {
   PRESETS,
   resolveAgent,
 } from "../src/agents.ts";
-import { patchStats } from "../src/patch.ts";
+import { namesPath, patchStats } from "../src/patch.ts";
+import { fold } from "../src/sandbox.ts";
 import { parseArgs } from "../src/args.ts";
 import { buildPrompt, makeClassifier } from "../src/classify.ts";
 import {
@@ -217,6 +218,23 @@ test("failureLine prefers the line that names the failure", () => {
   );
   assert.equal(failureLine("only line"), "only line");
   assert.equal(failureLine(""), "");
+});
+
+test("fold treats case variants of a path as one", () => {
+  assert.equal(fold("Tests/Stra\u1e9ee.py"), fold("tests/strasse.py"));
+  assert.equal(fold("tests/stra\u00dfe.py"), fold("TESTS/STRASSE.PY"));
+  assert.equal(fold("te\u017ft/a.py"), fold("test/a.py"));
+});
+
+test("namesPath matches the repository path and not a longer sibling", () => {
+  assert.equal(namesPath("git -C /code/merry log", "/code/merry"), true);
+  assert.equal(namesPath("cat /code/merry/lib/a.dart", "/code/merry"), true);
+  assert.equal(namesPath("ls /code/merry-worktrees", "/code/merry"), false);
+  assert.equal(
+    namesPath("ls /code/merry.bak /code/merry", "/code/merry"),
+    true,
+  );
+  assert.equal(namesPath("nothing here", "/code/merry"), false);
 });
 
 test("parseArgs handles the three flag forms", () => {

@@ -31,3 +31,15 @@ export function patchStats(patch: string, classifier: Classifier): PatchStats {
   }
   return { sourceLines, testLines };
 }
+
+/** True when `text` names `path` itself, and not a longer path that starts the same way. */
+export function namesPath(text: string, path: string): boolean {
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf(path, from);
+    if (at === -1) return false;
+    const next = text[at + path.length] ?? "";
+    if (!/[\w.-]/.test(next)) return true;
+    from = at + 1;
+  }
+}

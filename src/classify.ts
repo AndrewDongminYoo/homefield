@@ -55,6 +55,7 @@ export function buildPrompt(subject: string, body: string): string {
 const HIDDEN_RULE =
   "- Hidden tests grade the result after you stop. They replace any test file that you write.";
 const COMMON_RULES = [
+  "- Work only from this directory. Do not read other copies of this repository, its history, or notes about it elsewhere on this machine.",
   "- Do not commit, push, or change files outside this directory.",
   "- Stop when the change is complete.",
 ];

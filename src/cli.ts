@@ -14,7 +14,7 @@ import {
 } from "./mine.ts";
 import { agentVersion, PRESETS, resolveAgent } from "./agents.ts";
 import { makeClassifier } from "./classify.ts";
-import { patchStats } from "./patch.ts";
+import { namesPath, patchStats } from "./patch.ts";
 import { killAllChildren, run } from "./proc.ts";
 import { disposeAllSandboxes } from "./sandbox.ts";
 import { execute, plan } from "./runner.ts";
@@ -73,6 +73,10 @@ async function report(
     for (const record of store.loadRuns()) {
       if (record.usage.costUsd === undefined && config.prices) {
         record.usage.costUsd = estimateCost(record.usage, config.prices);
+      }
+      const transcript = store.readTranscript(record);
+      if (transcript !== undefined) {
+        record.readOriginal = namesPath(transcript, repo);
       }
       runs.push(record);
       const patch = store.readPatch(record);
