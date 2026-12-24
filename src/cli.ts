@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { renderHtml, renderMarkdown } from "./report.ts";
@@ -19,6 +19,7 @@ import {
   parseTime,
   postWebhook,
   rotate,
+  scheduleEnv,
 } from "./team.ts";
 import type { NightResult, Portfolio } from "./team.ts";
 import { loadConfig } from "./config.ts";
@@ -63,7 +64,7 @@ Team:
 Common flags:
   --repo <dir>      Repository to benchmark. Default: current directory.
   --data <dir>      Where tasks and results are stored. Default: outside the repository.
-  --timeout <sec>   Limit for one setup, test or agent step.
+  --timeout <sec>   Limit for one setup or test step. Agents use --agent-timeout.
 `;
 
 async function repoRoot(dir: string): Promise<string> {
@@ -146,7 +147,8 @@ async function report(
       ? join(sources[0]!.store.dir, "report.html")
       : "homefield-report.html";
   const out = resolve(flagString(parsed, "out") ?? fallback);
-  writeFileSync(out, renderHtml(input));
+  writeFileSync(out, renderHtml(input), { mode: 0o600 });
+  chmodSync(out, 0o600);
   log(`report      ${out}`);
   if (parsed.flags.has("open")) await run("open", [out]);
   return 0;
@@ -159,60 +161,76 @@ async function nightly(portfolio: Portfolio): Promise<number> {
   const results: NightResult[] = [];
   const sources: ReportSource[] = [];
   for (const dir of portfolio.repos) {
-    const root = await repoRoot(dir);
-    const store = new Store(defaultDataDir(root));
-    if (!store.loadTasks().some((t) => t.validation?.failToPass)) {
-      log(`${basename(root)}: no tasks yet, mining`);
-      await run(process.execPath, [self, "mine", "--repo", root]);
-    }
-    log(
-      `${basename(root)}: running ${portfolio.tasks} tasks with ${portfolio.agents}`,
-    );
-    const child = await run(
-      process.execPath,
-      [
-        self,
-        "run",
-        "--repo",
-        root,
-        "--agents",
-        portfolio.agents,
-        "--mode",
-        portfolio.mode,
-        "--tasks",
-        String(portfolio.tasks),
-        "--rotate",
-        "--next-trial",
-      ],
-      { timeoutMs: 8 * 3600_000 },
-    );
-    if (child.code !== 0)
+    // One repository that is missing or broken must not cost the others
+    // their report.
+    try {
+      const root = await repoRoot(dir);
+      const store = new Store(defaultDataDir(root));
+      if (!store.loadTasks().some((t) => t.validation?.failToPass)) {
+        log(`${basename(root)}: no tasks yet, mining`);
+        await run(process.execPath, [self, "mine", "--repo", root]);
+      }
+      loadConfig(root);
       log(
-        `${basename(root)}: run ended with ${child.code}: ${child.stderr.slice(-400)}`,
+        `${basename(root)}: running ${portfolio.tasks} tasks with ${portfolio.agents}`,
       );
-    const runs = store.loadRuns();
-    results.push({
-      drift: drift(
-        runs.filter((r) => (r.mode ?? "blind") === portfolio.mode),
-        {
-          alpha: 0.05,
-          baselineDays: 28,
-          minRuns: 5,
-          now: new Date(),
-          windowDays: 7,
-        },
-      ),
-      repo: basename(root),
-      runs: runs.filter((r) => r.startedAt >= startedAt),
-    });
-    sources.push({ repo: root, store });
+      const child = await run(
+        process.execPath,
+        [
+          self,
+          "run",
+          "--repo",
+          root,
+          "--agents",
+          portfolio.agents,
+          "--mode",
+          portfolio.mode,
+          "--tasks",
+          String(portfolio.tasks),
+          "--rotate",
+          "--next-trial",
+        ],
+        { timeoutMs: 8 * 3600_000 },
+      );
+      const runs = store.loadRuns();
+      results.push({
+        drift: drift(
+          runs.filter((r) => (r.mode ?? "blind") === portfolio.mode),
+          {
+            alpha: 0.05,
+            baselineDays: 28,
+            minRuns: 5,
+            now: new Date(),
+            windowDays: 7,
+          },
+        ),
+        error:
+          child.code === 0
+            ? undefined
+            : `the run ended with status ${child.code}: ${child.stderr.trim().split("\n").at(-1) ?? ""}`,
+        repo: basename(root),
+        runs: runs.filter((r) => r.startedAt >= startedAt),
+      });
+      sources.push({ repo: root, store });
+    } catch (error) {
+      results.push({
+        drift: [],
+        error: error instanceof Error ? error.message : String(error),
+        repo: basename(dir),
+        runs: [],
+      });
+    }
   }
-  mkdirSync(portfolio.reportDir, { recursive: true });
+  // Reports show test output and commit subjects of private code.
+  mkdirSync(portfolio.reportDir, { mode: 0o700, recursive: true });
   const out = join(
     portfolio.reportDir,
     `homefield-${startedAt.slice(0, 10)}.html`,
   );
-  await report({ flags: new Map([["out", out]]), positional: [] }, sources);
+  const anyFailed = results.some((r) => r.error !== undefined);
+  if (sources.some((source) => source.store.loadRuns().length > 0)) {
+    await report({ flags: new Map([["out", out]]), positional: [] }, sources);
+  }
   const message = nightMessage(results, out);
   log(message);
   if (
@@ -227,7 +245,8 @@ async function nightly(portfolio: Portfolio): Promise<number> {
       );
     }
   }
-  return hasChange(results) ? 3 : 0;
+  // 3: something changed. 1: a repository could not be measured. 0: quiet night.
+  return hasChange(results) ? 3 : anyFailed ? 1 : 0;
 }
 
 /** Print, or with --install write, the job that runs `nightly` every day. */
@@ -236,7 +255,15 @@ function schedule(parsed: Parsed, portfolioFile: string): number {
   const cli = resolve(process.argv[1]!);
   if (process.platform !== "darwin") {
     process.stdout.write(
-      `${cronLine({ cli, hour, minute, node: process.execPath, portfolio: portfolioFile })}\n`,
+      `${cronLine({
+        cli,
+        env: scheduleEnv(process.env),
+        hour,
+        minute,
+        node: process.execPath,
+        path: process.env["PATH"] ?? "/usr/bin:/bin",
+        portfolio: portfolioFile,
+      })}\n`,
     );
     log("Add this line with `crontab -e`.");
     return 0;
@@ -244,6 +271,7 @@ function schedule(parsed: Parsed, portfolioFile: string): number {
   const logDir = join(homedir(), "Library", "Logs", "homefield");
   const plist = launchdPlist({
     cli,
+    env: scheduleEnv(process.env),
     hour,
     logDir,
     minute,
@@ -274,12 +302,13 @@ function schedule(parsed: Parsed, portfolioFile: string): number {
 function installInterruptHandler(): void {
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => {
-      killAllChildren();
-      disposeAllSandboxes();
-      process.stderr.write(
-        `\nhomefield: stopped by ${signal}; finished runs are saved\n`,
-      );
-      process.exit(130);
+      void killAllChildren().then(() => {
+        disposeAllSandboxes();
+        process.stderr.write(
+          `\nhomefield: stopped by ${signal}; finished runs are saved\n`,
+        );
+        process.exit(130);
+      });
     });
   }
 }

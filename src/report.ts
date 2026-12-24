@@ -197,6 +197,10 @@ function matrix(
     agents.every(
       (agent) => (byKey.get(`${id}\u0000${agent}`) ?? []).length > 0,
     ) &&
+    // Only when every agent got a verdict on it: an error is not a failed attempt.
+    agents.every((agent) =>
+      (byKey.get(`${id}\u0000${agent}`) ?? []).some(isGraded),
+    ) &&
     !runs.some((r) => r.task === id && r.outcome === "pass");
   const grouped = new Set(shown.map((t) => t.repo)).size > 1;
   let lastRepo: string | undefined;
@@ -226,7 +230,7 @@ function matrix(
                 .filter(Boolean)
                 .join(" · ");
               const mark = r.readOriginal
-                ? `<b class="flag" title="The agent's output names the original repository, which holds the answer.">read original</b>`
+                ? `<b class="flag" title="The agent's output names the original repository, which holds the answer.">named original</b>`
                 : "";
               return `<span class="chip ${r.outcome}" title="${esc(detail)}">${OUTCOME_LABEL[r.outcome]}<small>${seconds(r.agentMs)}</small>${mark}</span>`;
             })
@@ -523,7 +527,7 @@ function originalNote(runs: readonly RunRecord[]): string {
   const byAgent = [...Map.groupBy(marked, (r) => r.agent)]
     .map(([agent, list]) => `${esc(agent)} ${list.length}`)
     .join(", ");
-  return `<p class="quiet"><b class="flag">${marked.length} run${marked.length === 1 ? "" : "s"} read the original repository</b> (${byAgent}). The answer is in its history, so read those transcripts before you trust the result.</p>`;
+  return `<p class="quiet"><b class="flag">${marked.length} run${marked.length === 1 ? "" : "s"} named the path of the original repository</b> (${byAgent}). The answer is in its history. The mark shows that the path appears in the agent's output, not what was read, so check those transcripts before you trust the result.</p>`;
 }
 
 const MODE_TITLE: Record<Mode, string> = {
@@ -646,7 +650,7 @@ export function renderHtml(input: ReportInput): string {
     <ul class="facts">
       <li>headline: ${MODE_TITLE[primary].toLowerCase()}</li>
       <li>${attempted} tasks mined from git history</li>
-      <li>${runs.length} graded runs</li>
+      <li>${runs.filter(isGraded).length} graded runs${runs.some((r) => !isGraded(r)) ? `, ${runs.filter((r) => !isGraded(r)).length} without a verdict` : ""}</li>
       <li>${days} day${days === 1 ? "" : "s"} of data</li>
       <li>generated ${esc(input.generatedAt.toISOString().slice(0, 16).replace("T", " "))} UTC</li>
     </ul>
@@ -672,7 +676,7 @@ export function renderHtml(input: ReportInput): string {
       <li>If a repository is public, a model may have seen these commits in training. The comparison is most trustworthy on private code.</li>
       <li>Passing the original tests does not prove the change is what a reviewer would merge. Read the saved patches before you decide.</li>
       <li>Each agent ran with the owner's own configuration: instruction files, hooks, skills and default model. The result describes the agent as it is used here.</li>
-      <li>The checkout holds no history, but the original repository is on the same machine. A run marked <b class="flag">read original</b> named its path, for example through a rule in your own agent setup that looks up project notes. Such a run may have seen the answer; judge it from its transcript.</li>
+      <li>The checkout holds no history, but the original repository is on the same machine. A run marked <b class="flag">named original</b> has that path in its output, for example through a rule in your own agent setup that looks up project notes. Such a run may have seen the answer; judge it from its transcript.</li>
       <li>Under the median time, the share in the model is the part of the run that the agent spent waiting for model responses. The rest went to tools, tests, hooks and startup, which depend on your setup more than on the vendor.</li>
       <li>A run that ended without a verdict, such as a usage limit or a broken setup, is shown but left out of every rate.</li>
       <li>Intervals treat every run as independent. Repeated trials of one task are not, so with several trials the true uncertainty is wider than shown.</li>

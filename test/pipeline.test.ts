@@ -255,6 +255,85 @@ test("a harness failure is recorded as not graded and does not throw", async () 
   assert.equal(broken.outcome, "grade-error");
 });
 
+test("a change that breaks setup is a failure, and a broken harness is not", async () => {
+  const store = new Store(data);
+  // Setup fails only when the agent's marker file is there.
+  const fragile = { ...loadConfig(repo), setup: "test ! -f broke-setup" };
+  const record = await execute(
+    {
+      agent: shellAgent(
+        "breaker",
+        "printf '\\nexport function mul(a, b) { return a * b; }\\n' >> calc.mjs; touch broke-setup",
+      ),
+      task,
+      trial: 1,
+    },
+    fragile,
+    store,
+    { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
+  );
+  assert.equal(record.outcome, "fail", record.testTail);
+});
+
+test("a tracked file that an ignore rule matches reaches the grading directory", async () => {
+  const ignoring = mkdtempSync(join(tmpdir(), "homefield-ignored-"));
+  const previous = repo;
+  try {
+    repo = ignoring;
+    git("init", "-q", "-b", "main");
+    mkdirSync(join(ignoring, "test"));
+    writeFileSync(
+      join(ignoring, "homefield.json"),
+      JSON.stringify({ setup: null, test: "node --test {files}" }),
+    );
+    writeFileSync(join(ignoring, ".gitignore"), "*.gen.mjs\n");
+    // Tracked by force although the ignore rule matches it.
+    writeFileSync(join(ignoring, "base.gen.mjs"), "export const base = 2;\n");
+    writeFileSync(join(ignoring, "calc.mjs"), "export const one = 1;\n");
+    git("add", "-A");
+    git("add", "-f", "base.gen.mjs");
+    git("commit", "-q", "-m", "feat: base");
+    writeFileSync(
+      join(ignoring, "calc.mjs"),
+      'import { base } from "./base.gen.mjs";\nexport const one = 1;\nexport function twice(a) {\n  return a * base;\n}\n',
+    );
+    writeFileSync(
+      join(ignoring, "test", "twice.test.mjs"),
+      'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { twice } from "../calc.mjs";\ntest("twice", () => assert.equal(twice(4), 8));\n',
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "feat: twice");
+    const config = loadConfig(ignoring);
+    const [found] = await findCandidates(ignoring, config, {
+      ...DEFAULT_MINE_OPTIONS,
+      minSourceLines: 1,
+    });
+    assert.ok(found);
+    assert.equal(
+      (await validateTask(ignoring, config, found, 60_000)).failToPass,
+      true,
+    );
+    const record = await execute(
+      {
+        agent: shellAgent(
+          "uses-base",
+          "printf 'import { base } from \"./base.gen.mjs\";\\nexport const one = 1;\\nexport function twice(a) { return a * base; }\\n' > calc.mjs",
+        ),
+        task: found,
+        trial: 1,
+      },
+      config,
+      new Store(data),
+      { agentTimeoutMs: 30_000, repo: ignoring, testTimeoutMs: 60_000 },
+    );
+    assert.equal(record.outcome, "pass", record.testTail);
+    assert.equal(record.diff.files, 1);
+  } finally {
+    repo = previous;
+    rmSync(ignoring, { force: true, recursive: true });
+  }
+});
+
 test("the sandbox holds no history of the target commit", async () => {
   const config = loadConfig(repo);
   const store = new Store(data);

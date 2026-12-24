@@ -14,6 +14,8 @@ export function estimateCost(
   const model = usage.models[0]?.replace(/ \(configured\)$/, "");
   const price = model === undefined ? undefined : prices[model];
   if (!price || usage.models.length !== 1) return undefined;
+  // A stopped run reports no tokens. Its cost is unknown, not zero.
+  if (!usage.inputTokens && !usage.outputTokens) return undefined;
   const cached = usage.cachedInputTokens ?? 0;
   const fresh = Math.max(0, (usage.inputTokens ?? 0) - cached);
   return (

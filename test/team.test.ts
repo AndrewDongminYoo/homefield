@@ -17,6 +17,7 @@ import {
   nightMessage,
   parseTime,
   rotate,
+  scheduleEnv,
 } from "../src/team.ts";
 import type { RunRecord } from "../src/types.ts";
 
@@ -130,6 +131,10 @@ test("a portfolio is checked and its paths are made absolute", () => {
     );
     assert.throws(() => loadPortfolio(file), /https URL/);
     assert.throws(() => loadPortfolio(join(dir, "missing.json")), /not found/);
+    for (const tasks of ["three", 0, 1.5, -1]) {
+      writeFileSync(file, JSON.stringify({ repos: ["a"], tasks }));
+      assert.throws(() => loadPortfolio(file), /whole number/, String(tasks));
+    }
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }
@@ -185,6 +190,20 @@ test("the night message names a regression and a model change", () => {
   assert.match(text, /claude regressed: 11\/12 before, 4\/12 now \(p=0\.004\)/);
   assert.match(text, /codex reports different models: new m2, gone m1/);
   assert.match(text, /report: \/r\.html$/);
+
+  // A usage limit is not a failed task, and a broken repository is not quiet.
+  const limited = [
+    {
+      drift: [],
+      repo: "api",
+      runs: [run("claude", "pass"), run("claude", "agent-error")],
+    },
+    { drift: [], error: "not a git repository", repo: "gone", runs: [] },
+  ];
+  const limitedText = nightMessage(limited, "/r.html");
+  assert.match(limitedText, /1 of 2 repositories could not be measured/);
+  assert.match(limitedText, /api: claude 1\/1 \(1 not graded\)/);
+  assert.match(limitedText, /gone: FAILED, not a git repository/);
 });
 
 test("the launchd job and the cron line carry the schedule and quote paths", () => {
@@ -205,13 +224,31 @@ test("the launchd job and the cron line carry the schedule and quote paths", () 
   assert.equal(
     cronLine({
       cli: "/c l/i.js",
+      env: { HOMEFIELD_HOME: "/data" },
       hour: 3,
       minute: 30,
       node: "/n",
+      path: "/usr/bin:/opt/agents",
       portfolio: "/p.json",
     }),
-    "30 3 * * * '/n' '/c l/i.js' nightly --portfolio '/p.json'",
+    "30 3 * * * PATH='/usr/bin:/opt/agents' HOMEFIELD_HOME='/data' '/n' '/c l/i.js' nightly --portfolio '/p.json'",
   );
+  const withEnv = launchdPlist({
+    cli: "/c",
+    env: scheduleEnv({
+      CODEX_HOME: "/codex",
+      HOMEFIELD_LICENSE: "secret",
+      PATH: "/x",
+    }),
+    hour: 1,
+    logDir: "/l",
+    minute: 0,
+    node: "/n",
+    path: "/x",
+    portfolio: "/p",
+  });
+  assert.match(withEnv, /<key>CODEX_HOME<\/key>\s*<string>\/codex<\/string>/);
+  assert.doesNotMatch(withEnv, /secret/);
   assert.deepEqual(parseTime("03:30"), { hour: 3, minute: 30 });
   assert.throws(() => parseTime("24:00"), /--at needs a time/);
   assert.throws(() => parseTime("3pm"), /--at needs a time/);

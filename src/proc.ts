@@ -23,15 +23,26 @@ const EXIT_GRACE_MS = 2000;
 /** Process groups that are running now, so that an interrupt can stop them. */
 const liveGroups = new Set<number>();
 
-export function killAllChildren(): void {
+function signalAll(signal: NodeJS.Signals): void {
   for (const pid of liveGroups) {
     try {
-      // SIGTERM, so that a nested homefield process can stop its own agents.
-      process.kill(-pid, "SIGTERM");
+      process.kill(-pid, signal);
     } catch {
       // The group is already gone.
     }
   }
+}
+
+/**
+ * Stop every running child. SIGTERM comes first, so that a nested homefield
+ * process can stop its own agents; whatever is still alive after the grace
+ * period gets SIGKILL.
+ */
+export async function killAllChildren(graceMs = 1500): Promise<void> {
+  if (liveGroups.size === 0) return;
+  signalAll("SIGTERM");
+  await new Promise((resolve) => setTimeout(resolve, graceMs));
+  signalAll("SIGKILL");
   liveGroups.clear();
 }
 

@@ -85,7 +85,7 @@ Common flags:
   The default is `~/.local/share/homefield/<name>-<hash>`, outside the repository, so a run never makes your working tree dirty.
 - `--timeout <seconds>`: the limit for one setup or test step (default 600).
 
-`mine` flags: `--scan <n>` commits to read (default 400), `--limit <n>` tasks to keep (default 20), `--max-lines <n>` largest source change (default 400), `--no-validate`.
+`mine` flags: `--scan <n>` commits to read (default 400), `--limit <n>` tasks to keep (default 20), `--max-lines <n>` largest source change (default 400), `--revalidate` to check stored tasks again.
 
 `run` flags: `--agents a,b`, `--mode spec|blind` (default `spec`), `--tasks <n>` (default 5), `--trials <n>` (default 1), `--only <id,id>`, `--jobs <n>` parallel runs (default 1), `--resume` to skip runs that are already recorded, `--agent-timeout <seconds>` (default 1200), `--keep` to leave the sandboxes in place.
 
@@ -98,11 +98,11 @@ Common flags:
 Three agents are built in.
 Add `:model` to pin a model, for example `--agents claude:claude-sonnet-5-6,codex`.
 
-| Name       | Command it runs                                                  | Verified                           |
-| ---------- | ---------------------------------------------------------------- | ---------------------------------- |
-| `claude`   | `claude -p … --output-format json --permission-mode acceptEdits` | Claude Code 2.1.358                |
-| `codex`    | `codex exec --json --sandbox workspace-write --ephemeral`        | codex-cli 0.180.0                  |
-| `opencode` | `opencode run --format json --auto`                              | opencode 2.4.5, output format only |
+| Name       | Command it runs                                                         | Verified                           |
+| ---------- | ----------------------------------------------------------------------- | ---------------------------------- |
+| `claude`   | `claude -p … --output-format stream-json --permission-mode acceptEdits` | Claude Code 2.1.358                |
+| `codex`    | `codex exec --json --sandbox workspace-write --ephemeral`               | codex-cli 0.180.0                  |
+| `opencode` | `opencode run --format json --auto`                                     | opencode 2.4.5, output format only |
 
 Each agent runs with your own configuration: your instruction files, hooks, skills and default model.
 That is deliberate, because the question is how the agent performs as you use it.

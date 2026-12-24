@@ -157,9 +157,16 @@ export async function execute(
         (agent.parser === "codex-jsonl" ? configuredCodexModel() : undefined);
       if (fallback) usage.models = [`${fallback} (configured)`];
     }
+    partial = {
+      agentMs: agentRun.ms,
+      diff: NO_DIFF,
+      transcript: store.saveTranscript(runId, agentRun.stdout, agentRun.stderr),
+      usage,
+    };
     const after = await recordTree(sandbox);
     const change = await compareTrees(sandbox, before, after);
     partial = {
+      ...partial,
       agentMs: agentRun.ms,
       diff: {
         added: change.added,
@@ -168,8 +175,6 @@ export async function execute(
       },
       patch:
         change.files > 0 ? store.savePatch(runId, change.patch) : undefined,
-      transcript: store.saveTranscript(runId, agentRun.stdout, agentRun.stderr),
-      usage,
     };
 
     if (change.files === 0) {
@@ -192,6 +197,7 @@ export async function execute(
       change.paths,
       makeClassifier(config),
       task.testFiles.map((f) => f.path),
+      change.removed,
     );
     cleanup.push(grading.dispose);
     await overlayTests(options.repo, task.sha, task.testFiles, grading.dir);
@@ -202,8 +208,30 @@ export async function execute(
       options.testTimeoutMs,
     );
     if (tests.setupFailed || tests.timedOut) {
-      // The harness could not get a verdict. This says nothing about the change.
-      return finish("grade-error", tests.exit, tests.output);
+      // Was it the change or the harness? Run the same steps on the starting
+      // tree. If they complete there, the change broke setup or made the
+      // tests hang, and that is a failure of the change.
+      const control = await createGradingDir(
+        sandbox,
+        before,
+        before,
+        [],
+        makeClassifier(config),
+      );
+      cleanup.push(control.dispose);
+      await overlayTests(options.repo, task.sha, task.testFiles, control.dir);
+      const baseline = await runTests(
+        config,
+        task,
+        control.dir,
+        options.testTimeoutMs,
+      );
+      const harnessWorks = !baseline.setupFailed && !baseline.timedOut;
+      return finish(
+        harnessWorks ? "fail" : "grade-error",
+        tests.exit,
+        tests.output,
+      );
     }
     const passed = tests.exit === 0;
     return finish(

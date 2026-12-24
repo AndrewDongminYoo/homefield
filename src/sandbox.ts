@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Classifier } from "./classify.ts";
 import { run, runBytes, shell, shellQuote, tail } from "./proc.ts";
 import type { ChangedFile, RepoConfig, Task } from "./types.ts";
@@ -137,6 +137,8 @@ function hardenTrusted(
 
 const NO_PROGRAMS = [
   "-c",
+  "core.quotePath=false",
+  "-c",
   "core.fsmonitor=false",
   "-c",
   "diff.external=",
@@ -218,7 +220,18 @@ export async function createSandbox(
   }
   // Read once, before any agent runs.
   const trustedConfig = readFileSync(join(trusted, "config"), "utf8");
-  return { dir, dispose, root, trusted, trustedConfig };
+  const sandbox = { dir, dispose, root, trusted, trustedConfig };
+  try {
+    // Put every file of the commit into the index now, by force. A file that
+    // is tracked although an ignore rule matches it would otherwise be
+    // missing from the recorded trees. Later, unforced `add -A` calls keep
+    // such files and still leave out what setup generates.
+    await must("git add -f", trustedGit(sandbox, ["add", "-A", "-f"]));
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+  return sandbox;
 }
 
 /**
@@ -330,7 +343,8 @@ export async function materialize(
     // A link from the agent's tree may point only to a place inside the tree.
     if (
       options.insideLinksOnly &&
-      (isAbsolute(link) || link.split("/").includes(".."))
+      (isAbsolute(link) ||
+        normalize(join(dirname(path), link)).split("/")[0] === "..")
     ) {
       return;
     }
@@ -363,6 +377,8 @@ export interface AgentChange {
   patch: string;
   /** Every path that differs between the two trees. */
   paths: string[];
+  /** The paths among them that the second tree no longer has. */
+  removed: string[];
 }
 
 /** Compare two trees that the harness recorded. Nothing here reads the agent's own repository. */
@@ -390,6 +406,17 @@ export async function compareTrees(
     "git diff --name-only",
     trustedGit(sandbox, [...common, "--name-only", "-z", before, after]),
   );
+  const gone = await must(
+    "git diff --diff-filter=D",
+    trustedGit(sandbox, [
+      ...common,
+      "--name-only",
+      "--diff-filter=D",
+      "-z",
+      before,
+      after,
+    ]),
+  );
   const patch = await must(
     "git diff",
     trustedGit(sandbox, [...common, before, after]),
@@ -400,6 +427,7 @@ export async function compareTrees(
     files,
     patch,
     paths: names.split("\0").filter(Boolean),
+    removed: gone.split("\0").filter(Boolean),
   };
 }
 
@@ -418,6 +446,7 @@ export async function createGradingDir(
   changedPaths: readonly string[],
   classifier: Classifier,
   testPaths: readonly string[] = [],
+  removedPaths: readonly string[] = [],
 ): Promise<{ dir: string; dispose(): void }> {
   const { dispose, root } = privateDir("homefield-grade-");
   const dir = join(root, "repo");
@@ -438,13 +467,18 @@ export async function createGradingDir(
       ...testPaths,
     ].map(fold);
     await extractTree(gitArgs, before, dir, root);
-    for (const path of changedPaths) {
+    // Removals first: a directory that became a file, or the reverse,
+    // needs the old entries gone before the new one is written.
+    const gone = new Set(removedPaths);
+    const ordered = [
+      ...changedPaths.filter((p) => gone.has(p)),
+      ...changedPaths.filter((p) => !gone.has(p)),
+    ];
+    for (const path of ordered) {
       const folded = fold(path);
-      if (
-        classifier.kind(path) === "test" ||
-        classifier.kind(folded) === "test"
-      )
-        continue;
+      // The same rule as in mining decides what is a test, on the path as
+      // written. Case folding is used only against real test paths, below.
+      if (classifier.kind(path) === "test") continue;
       // A file or link placed at a test path, or where a test directory
       // belongs, would capture the tests that are written afterwards.
       if (
@@ -501,6 +535,8 @@ export function sandboxEnv(
   // Inside `node --test`, this variable makes a nested `node --test` exit 0
   // even when its tests fail.
   delete env["NODE_TEST_CONTEXT"];
+  // Agents and tests have no use for the license key.
+  delete env["HOMEFIELD_LICENSE"];
   return env;
 }
 

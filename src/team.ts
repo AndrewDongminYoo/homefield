@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { isGraded } from "./stats.ts";
 import type { Drift } from "./stats.ts";
 import type { Mode, RunRecord, Task } from "./types.ts";
 
@@ -48,6 +49,10 @@ export function loadPortfolio(file: string): Portfolio {
   if (webhook !== undefined && !/^https:\/\//.test(webhook)) {
     throw new Error(`${file}: "webhook" must be an https URL`);
   }
+  const tasks = raw["tasks"] ?? 3;
+  if (typeof tasks !== "number" || !Number.isInteger(tasks) || tasks < 1) {
+    throw new Error(`${file}: "tasks" must be a whole number of 1 or more`);
+  }
   const abs = (p: string) => {
     const expanded = expandHome(p);
     return isAbsolute(expanded) ? expanded : resolve(file, "..", expanded);
@@ -60,7 +65,7 @@ export function loadPortfolio(file: string): Portfolio {
       (raw["reportDir"] as string | undefined) ?? "~/homefield-reports",
     ),
     repos: (repos as string[]).map(abs),
-    tasks: Number(raw["tasks"] ?? 3),
+    tasks,
     webhook,
   };
 }
@@ -110,6 +115,8 @@ export function nextTrial(
 
 export interface NightResult {
   drift: Drift[];
+  /** Why this repository could not be run or measured, when it could not. */
+  error?: string;
   repo: string;
   /** Runs recorded during this night. */
   runs: RunRecord[];
@@ -130,20 +137,30 @@ export function nightMessage(
 ): string {
   const lines: string[] = [];
   const changed = hasChange(results);
+  const failed = results.filter((r) => r.error !== undefined).length;
   lines.push(
     changed
       ? "homefield: an agent changed on your code"
-      : "homefield: no change on your code",
+      : failed > 0
+        ? `homefield: ${failed} of ${results.length} repositories could not be measured`
+        : "homefield: no change on your code",
   );
   for (const result of results) {
     const byAgent = Map.groupBy(result.runs, (r) => r.agent);
     const tonight = [...byAgent]
       .map(([agent, list]) => {
-        const passes = list.filter((r) => r.outcome === "pass").length;
-        return `${agent} ${passes}/${list.length}`;
+        // A usage limit or a broken setup is not a failed task.
+        const graded = list.filter(isGraded);
+        const passes = graded.filter((r) => r.outcome === "pass").length;
+        const errors = list.length - graded.length;
+        return `${agent} ${passes}/${graded.length}${errors > 0 ? ` (${errors} not graded)` : ""}`;
       })
       .join(", ");
-    lines.push(`${result.repo}: ${tonight || "no runs"}`);
+    lines.push(
+      result.error
+        ? `${result.repo}: FAILED, ${result.error}`
+        : `${result.repo}: ${tonight || "no runs"}`,
+    );
     for (const d of result.drift) {
       if (d.verdict === "regressed") {
         lines.push(
@@ -188,9 +205,15 @@ export function launchdPlist(options: {
   logDir: string;
   minute: number;
   node: string;
+  env?: Record<string, string>;
   path: string;
   portfolio: string;
 }): string {
+  const extra = Object.entries(options.env ?? {})
+    .map(
+      ([k, v]) => `\n    <key>${xml(k)}</key>\n    <string>${xml(v)}</string>`,
+    )
+    .join("");
   const args = [
     options.node,
     options.cli,
@@ -213,7 +236,7 @@ ${args}
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>${xml(options.path)}</string>
+    <string>${xml(options.path)}</string>${extra}
   </dict>
   <key>StartCalendarInterval</key>
   <dict>
@@ -233,13 +256,34 @@ ${args}
 
 export function cronLine(options: {
   cli: string;
+  env?: Record<string, string>;
   hour: number;
   minute: number;
   node: string;
+  path: string;
   portfolio: string;
 }): string {
   const quote = (v: string) => `'${v.replaceAll("'", `'\\''`)}'`;
-  return `${options.minute} ${options.hour} * * * ${quote(options.node)} ${quote(options.cli)} nightly --portfolio ${quote(options.portfolio)}`;
+  // cron starts jobs with a minimal PATH, which does not hold the agents.
+  const env = Object.entries({ PATH: options.path, ...options.env })
+    .map(([k, v]) => `${k}=${quote(v)}`)
+    .join(" ");
+  return `${options.minute} ${options.hour} * * * ${env} ${quote(options.node)} ${quote(options.cli)} nightly --portfolio ${quote(options.portfolio)}`;
+}
+
+/** The variables that decide where homefield and the agents keep their state. */
+export function scheduleEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of [
+    "HOMEFIELD_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "CODEX_HOME",
+  ]) {
+    const value = env[name];
+    if (value) out[name] = value;
+  }
+  return out;
 }
 
 export function parseTime(text: string): { hour: number; minute: number } {

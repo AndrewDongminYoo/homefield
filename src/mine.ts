@@ -142,6 +142,9 @@ async function sourceLineCount(
   const result = await run("git", [
     "-C",
     repo,
+    // Without this, git quotes paths that are not ASCII and they match nothing.
+    "-c",
+    "core.quotePath=false",
     "show",
     "--no-renames",
     "--numstat",

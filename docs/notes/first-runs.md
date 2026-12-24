@@ -61,7 +61,7 @@ The subject does not contain that sentence, so no agent can pass it blind.
 - **An agent can reach the original repository.**
   In one `merry` run, Claude Code followed a standing rule of this configuration to look up project notes.
   It ran `git log -3` on the original repository, which holds the target commit, and read notes about the project.
-  There is no sign that it read the solution, but the run is marked `read original` in the report.
+  There is no sign that it read the solution, but the run is marked `named original` in the report.
   The prompt now tells agents to work only from the checkout.
 - **Claude Code prints no cost for a stopped run.**
   The cost per solved task is therefore a lower bound.
