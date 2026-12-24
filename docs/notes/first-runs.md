@@ -79,9 +79,32 @@ Over the 23 Claude Code runs that printed a summary, the model accounts for 63% 
 The rest went to tools, tests, hooks and startup.
 The report now shows this share under the median time.
 
+## Second trial
+
+The 16 tasks were run a second time for Codex and Claude Code (Opus), with the same 10 minute limit and with the final version of the harness.
+All 32 runs passed.
+
+| Agent setup                    | Solved over two trials | 95% interval | Median time |
+| ------------------------------ | ---------------------- | ------------ | ----------- |
+| Codex, `gpt-6.2-sol`           | 32 of 32               | 89% to 100%  | 2m 14s      |
+| Claude Code, `claude-opus-5-6` | 30 of 32               | 80% to 98%   | 1m 01s      |
+
+- The two tasks that stopped Claude Code in the first trial took 4m 56s and 6m 27s in the second.
+  They are the slowest tasks for both agents.
+- The interval treats the two trials of a task as independent, which they are not, so the true uncertainty is wider.
+- Over all 87 graded runs of the day, Claude Code printed 65.83 US dollars at list price.
+- Over the 39 Claude Code runs that printed a timing summary, 65% of the run time was spent waiting for the model.
+
+## Nightly job, end to end
+
+`homefield nightly` was run once with a portfolio of the three repositories, one task each, both agents, and a Team license key issued for the test.
+It mined nothing new, ran 6 agent sessions, all of which passed, wrote one dated report readable by its owner only, printed the summary and exited with status 0.
+The webhook was not configured, so no message left the machine.
+These 6 runs are in the data as a further trial of three tasks.
+
 ## Limits of this data
 
-- One trial per task. A second trial of the same task can end differently.
+- Two trials per task at most. The first and second trial of two tasks ended differently.
 - Sixteen tasks. The intervals above are wide for that reason.
 - Each agent carried its owner's configuration, which is much larger for Claude Code here than a default installation.
   The result describes these setups, not the models alone.

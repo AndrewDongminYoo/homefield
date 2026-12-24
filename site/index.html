@@ -454,7 +454,8 @@
             alt="A homefield report: a scoreboard of three coding agents with the share of tasks each one solved, confidence intervals, time and cost."
           />
           <figcaption>
-            A real report, from the first run on three open source projects.
+            A real report, from three open source projects. It counts six more
+            runs than the table below, from a test of the nightly job.
           </figcaption>
         </figure>
       </header>
@@ -547,9 +548,10 @@
         <div class="stack">
           <h2>First results, with their limits</h2>
           <p class="body">
-            On 24 December 2026, three agent setups ran 16 tasks mined from
-            three open source repositories, in Python, TypeScript and Dart.
-            Every task is a merged commit, and the agent saw its failing tests.
+            On 24 December 2026, Codex and Claude Code each ran 16 tasks twice.
+            The tasks were mined from three open source repositories, in Python,
+            TypeScript and Dart. Every task is a merged commit, and the agent
+            saw its failing tests.
           </p>
         </div>
         <div class="scroll">
@@ -566,17 +568,17 @@
             <tbody>
               <tr>
                 <th scope="row">Codex, gpt-6.2-sol</th>
-                <td class="num">16 of 16</td>
-                <td class="num">81% to 100%</td>
-                <td class="num">2m 24s</td>
+                <td class="num">32 of 32</td>
+                <td class="num">89% to 100%</td>
+                <td class="num">2m 14s</td>
                 <td class="num">prints no cost</td>
               </tr>
               <tr>
                 <th scope="row">Claude Code, Opus 5.6</th>
-                <td class="num">14 of 16</td>
-                <td class="num">64% to 97%</td>
-                <td class="num">1m 05s</td>
-                <td class="num">at least $1.26</td>
+                <td class="num">30 of 32</td>
+                <td class="num">80% to 98%</td>
+                <td class="num">1m 01s</td>
+                <td class="num">at least $1.37</td>
               </tr>
               <tr>
                 <th scope="row">Claude Code, Sonnet 5.6 selected</th>
@@ -589,13 +591,14 @@
           </table>
         </div>
         <p class="note">
-          One machine, one day, one trial per task, each agent with its owner's
-          own configuration. The Sonnet setup ran the Python repository only.
-          Codex and Claude Code disagree on 2 of 16 tasks, and an exact McNemar
-          test gives p = 0.50, so this run does not name a winner. The three
-          unsolved Claude Code runs were stopped by the 10 minute limit; none
-          was graded as a wrong answer. Costs are list prices that the agent
-          printed; a stopped run prints none.
+          One machine, one day, two trials per task, each agent with its owner's
+          own configuration. The Sonnet setup ran the Python repository once.
+          Codex and Claude Code differ on 2 of 16 tasks, and an exact McNemar
+          test gives p = 0.50, so these runs do not name a winner. The three
+          unsolved Claude Code runs were stopped by the 10 minute limit in the
+          first trial; the same tasks passed in the second. No run was graded as
+          a wrong answer. Costs are list prices that the agent printed; a
+          stopped run prints none.
         </p>
         <div class="finding">
           <div>
