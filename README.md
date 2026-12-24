@@ -188,6 +188,11 @@ Treat a run like any other agent session on your machine.
   Edits to test helpers and test files that the agent added never reach it.
   Paths from commits are checked, and files are written after removing whatever is at the path, so a symbolic link cannot redirect a write.
   When the agent exits, its whole process group is stopped before grading starts.
+- **What it does not guarantee.**
+  The agent and the harness run as the same user.
+  A process that deliberately leaves its process group can outlive the agent, and a hostile agent with a shell can look for the harness's temporary directories.
+  `homefield` compares cooperative agents; it is not a jail for a hostile one.
+  Use a container or a virtual machine when that matters.
 - **Agent output is stored.**
   Patches and transcripts in the data directory can contain anything the agent read, including secrets from your environment.
   The data directory stays on your machine.

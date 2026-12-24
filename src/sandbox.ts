@@ -1,5 +1,5 @@
 import {
-  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, sep } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import type { Classifier } from "./classify.ts";
 import { run, runBytes, shell, shellQuote, tail } from "./proc.ts";
 import type { ChangedFile, RepoConfig, Task } from "./types.ts";
@@ -90,6 +90,30 @@ async function must(
   return result.stdout;
 }
 
+const TRUSTED_CONFIG =
+  "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n";
+
+/**
+ * Put the configuration of the harness-owned git directory back to known
+ * contents. The directory is outside the checkout, but it belongs to the same
+ * user as the agent, so nothing in it is assumed to be untouched: a filter
+ * driver or a hook defined there would run a program.
+ */
+function resetTrustedConfig(trusted: string): void {
+  writeFileSync(join(trusted, "config"), TRUSTED_CONFIG);
+  rmSync(join(trusted, "info", "attributes"), { force: true });
+  rmSync(join(trusted, "hooks"), { force: true, recursive: true });
+}
+
+const NO_PROGRAMS = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "diff.external=",
+  "-c",
+  "core.pager=cat",
+];
+
 /** Run git on the harness-owned git directory with the agent checkout as work tree. */
 function trustedGit(
   sandbox: Pick<Sandbox, "dir" | "trusted">,
@@ -102,6 +126,7 @@ function trustedGit(
       sandbox.trusted,
       "--work-tree",
       sandbox.dir,
+      ...NO_PROGRAMS,
       ...GIT_IDENTITY,
       ...args,
     ],
@@ -136,9 +161,16 @@ export async function createSandbox(
   repo: string,
   rev: string,
 ): Promise<Sandbox> {
-  const { dispose, root } = privateDir("homefield-");
+  const { dispose: disposeRepo, root } = privateDir("homefield-");
+  // The harness-owned git directory is not next to the checkout. Its path is
+  // random and it is never given to the agent.
+  const vault = privateDir("homefield-vault-");
+  const dispose = () => {
+    disposeRepo();
+    vault.dispose();
+  };
   const dir = join(root, "repo");
-  const trusted = join(root, "trusted.git");
+  const trusted = join(vault.root, "trusted.git");
   try {
     mkdirSync(dir);
     await extractTree(["-C", repo], rev, dir, root);
@@ -180,6 +212,7 @@ export async function initAgentRepo(dir: string): Promise<void> {
 
 /** Record the checkout in the harness-owned git directory and return the tree hash. */
 export async function recordTree(sandbox: Sandbox): Promise<string> {
+  resetTrustedConfig(sandbox.trusted);
   await must("git add", trustedGit(sandbox, ["add", "-A"]));
   return (
     await must("git write-tree", trustedGit(sandbox, ["write-tree"]))
@@ -192,18 +225,27 @@ export async function recordTree(sandbox: Sandbox): Promise<string> {
  * a symbolic link.
  */
 export function safeTarget(dir: string, path: string): string {
-  if (isAbsolute(path) || path.split("/").includes("..")) {
+  const parts = path.split("/");
+  if (isAbsolute(path) || parts.includes("..") || parts.includes("")) {
     throw new Error(`Unsafe path in commit: ${path}`);
   }
   const root = realpathSync(dir);
-  const target = join(root, path);
-  let existing = dirname(target);
-  while (!existsSync(existing)) existing = dirname(existing);
-  const real = realpathSync(existing);
-  if (real !== root && !real.startsWith(`${root}${sep}`)) {
-    throw new Error(`Path leaves the sandbox through a link: ${path}`);
+  // No parent component may be a symbolic link, even one that stays inside
+  // the root: a link named like the test directory would send the original
+  // tests next to helpers that the agent wrote.
+  let current = root;
+  for (const part of parts.slice(0, -1)) {
+    current = join(current, part);
+    const stat = lstatSync(current, { throwIfNoEntry: false });
+    if (stat === undefined) break;
+    if (stat.isSymbolicLink()) {
+      throw new Error(`Path goes through a symbolic link: ${path}`);
+    }
+    if (!stat.isDirectory()) {
+      throw new Error(`Path goes through a file: ${path}`);
+    }
   }
-  return target;
+  return join(root, path);
 }
 
 /**
@@ -274,6 +316,7 @@ export async function compareTrees(
   before: string,
   after: string,
 ): Promise<AgentChange> {
+  resetTrustedConfig(sandbox.trusted);
   const common = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames"];
   const numstat = await must(
     "git diff --numstat",
@@ -324,11 +367,15 @@ export async function createGradingDir(
   const { dispose, root } = privateDir("homefield-grade-");
   const dir = join(root, "repo");
   const gitArgs = ["--git-dir", sandbox.trusted];
+  resetTrustedConfig(sandbox.trusted);
   try {
     mkdirSync(dir);
     await extractTree(gitArgs, before, dir, root);
     for (const path of changedPaths) {
       if (classifier.kind(path) === "test") continue;
+      // A file or link placed where a test directory belongs would capture
+      // the tests that are written afterwards.
+      if (classifier.kind(`${path}/x`) === "test") continue;
       await materialize(gitArgs, after, path, dir);
     }
   } catch (error) {

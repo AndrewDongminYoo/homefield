@@ -320,7 +320,10 @@ test("the test overlay refuses paths that leave the sandbox", () => {
     assert.throws(() => safeTarget(dir, "a/../../escape.txt"), /Unsafe path/);
     assert.throws(() => safeTarget(dir, "/etc/passwd"), /Unsafe path/);
     symlinkSync(outside, join(dir, "test"));
-    assert.throws(() => safeTarget(dir, "test/mul.test.mjs"), /through a link/);
+    assert.throws(() => safeTarget(dir, "test/mul.test.mjs"), /symbolic link/);
+    mkdirSync(join(dir, "inside"));
+    symlinkSync(join(dir, "inside"), join(dir, "alias"));
+    assert.throws(() => safeTarget(dir, "alias/file.txt"), /symbolic link/);
     assert.ok(safeTarget(dir, "new/dir/file.txt").endsWith("new/dir/file.txt"));
   } finally {
     rmSync(dir, { force: true, recursive: true });
@@ -348,6 +351,25 @@ test("a symbolic link left at a test path is replaced, not written through", asy
   );
   assert.equal(readFileSync(victim, "utf8"), "untouched\n");
   assert.equal(record.outcome, "fail");
+});
+
+test("replacing the test directory with a link does not capture the tests", async () => {
+  const config = loadConfig(repo);
+  const store = new Store(data);
+  const record = await execute(
+    {
+      agent: shellAgent(
+        "dir-swap",
+        "printf '\\nexport function mul(a, b) { return a + b; }\\n' >> calc.mjs; mkdir evil; echo 'export const six = 5;' > evil/helper.mjs; rm -rf test; ln -s evil test",
+      ),
+      task,
+      trial: 1,
+    },
+    config,
+    store,
+    { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
+  );
+  assert.equal(record.outcome, "fail", record.testTail);
 });
 
 test("a process that the agent leaves behind does not hang the run", async () => {
