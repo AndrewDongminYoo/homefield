@@ -30,12 +30,17 @@ $ homefield report --open
    For each one it builds a clean copy of the parent commit, adds the tests from the commit, and runs them.
    A commit becomes a task only when those tests fail on the parent and pass on the commit itself.
 1. **Run.**
-   For each task and agent, `homefield run` creates a new directory that holds the parent tree as one snapshot commit.
+   For each task and agent, `homefield run` creates a new directory that holds the parent tree as a snapshot.
    The original history is not in it, so an agent cannot read the answer out of git.
-   The agent gets the commit message as its instruction and works with its normal command line interface.
+   The agent works with its normal command line interface, in one of two modes:
+   - `spec` (default): the failing tests of the original commit are in the checkout, and the instruction is to make them pass without editing them.
+     The request is unambiguous, so this mode compares agents fairly.
+   - `blind`: the agent gets only the commit message, and the tests stay hidden until grading.
+     This mode measures how well an agent infers intent, and it also fails every agent on a task whose message does not say enough.
 1. **Grade.**
    When the agent stops, the harness writes the original test files over anything the agent did to them and runs the tests.
    The result, the time, the token counts, the cost and the model identifiers that the agent reported go into an append-only log.
+   The patch and the agent's own output are saved next to it, so every result can be read afterwards.
 1. **Report.**
    `homefield report` writes one self-contained HTML file with the scoreboard, confidence intervals, a task-by-agent grid and a paired significance test.
 1. **Watch.**
@@ -63,13 +68,15 @@ node src/cli.ts mine --repo ../my-project
 
 ## Commands
 
-| Command            | What it does                                                           |
-| ------------------ | ---------------------------------------------------------------------- |
-| `homefield mine`   | Find commits that can be graded and confirm each one.                  |
-| `homefield tasks`  | List the confirmed tasks.                                              |
-| `homefield run`    | Run agents on the tasks and grade the results.                         |
-| `homefield report` | Print a Markdown summary and write the HTML report.                    |
-| `homefield drift`  | Compare recent runs with earlier ones; exit 3 on a regression.         |
+| Command            | What it does                                                    |
+| ------------------ | --------------------------------------------------------------- |
+| `homefield doctor` | Check that the agent programs are installed.                    |
+| `homefield mine`   | Find commits that can be graded and confirm each one.           |
+| `homefield tasks`  | List the confirmed tasks.                                       |
+| `homefield run`    | Run agents on the tasks and grade the results.                  |
+| `homefield report` | Print a Markdown summary and write the HTML report.             |
+| `homefield show`   | Print one run with its test output and patch.                   |
+| `homefield drift`  | Compare recent runs with earlier ones; exit 3 on a regression.  |
 
 Common flags:
 
@@ -80,9 +87,9 @@ Common flags:
 
 `mine` flags: `--scan <n>` commits to read (default 400), `--limit <n>` tasks to keep (default 20), `--max-lines <n>` largest source change (default 400), `--no-validate`.
 
-`run` flags: `--agents a,b`, `--tasks <n>` (default 5), `--trials <n>` (default 1), `--only <id,id>`, `--agent-timeout <seconds>` (default 1200), `--keep` to leave the sandboxes in place.
+`run` flags: `--agents a,b`, `--mode spec|blind` (default `spec`), `--tasks <n>` (default 5), `--trials <n>` (default 1), `--only <id,id>`, `--jobs <n>` parallel runs (default 1), `--resume` to skip runs that are already recorded, `--agent-timeout <seconds>` (default 1200), `--keep` to leave the sandboxes in place.
 
-`report` flags: `--out <file>`, `--open`, `--window-days <n>`.
+`report` flags: `--out <file>`, `--open`, `--window-days <n>`, `--repos a,b,c` to combine several repositories in one report.
 
 `drift` flags: `--window-days <n>` (default 7), `--min-runs <n>` (default 5), `--alpha <p>` (default 0.05), `--json`.
 
@@ -95,7 +102,7 @@ Add `:model` to pin a model, for example `--agents claude:claude-sonnet-5-6,code
 | ---------- | ---------------------------------------------------------------------------- | -------- |
 | `claude`   | `claude -p … --output-format json --permission-mode acceptEdits`             | Claude Code 2.1.358 |
 | `codex`    | `codex exec --json --sandbox workspace-write --ephemeral`                    | codex-cli 0.180.0 |
-| `opencode` | `opencode run --format json --auto`                                          | not yet run end to end |
+| `opencode` | `opencode run --format json --auto`                                          | opencode 2.4.5, output format only |
 
 Each agent runs with your own configuration: your instruction files, hooks, skills and default model.
 That is deliberate, because the question is how the agent performs as you use it.
@@ -141,7 +148,7 @@ homefield run --repo ~/code/my-project --agents claude,codex --tasks 5
 homefield drift --repo ~/code/my-project || echo "agent performance changed"
 ```
 
-`claude` reports every model that served a request, so a silent fallback to another model shows up in the report as a model change.
+`claude` reports every model that served a request, with the cost of each, so a fallback to another model or a subagent on a different model shows up in the report.
 `codex` does not print the model in its event stream; `homefield` records the configured default and marks it `(configured)`.
 
 ## What the numbers do not say
@@ -159,6 +166,31 @@ homefield drift --repo ~/code/my-project || echo "agent performance changed"
   The agent process can reach the network and the rest of your machine to the extent that its own permission system allows.
 - **Cost is the figure that the agent printed.**
   Subscription plans do not bill these amounts.
+
+## Security model
+
+`homefield` runs coding agents and then runs code that those agents wrote.
+Treat a run like any other agent session on your machine.
+
+- **The instruction comes from the repository.**
+  Commit messages become prompts.
+  Benchmark repositories whose history you trust; a hostile commit message is a prompt injection.
+- **Tests run outside any sandbox.**
+  Grading executes the project's test command on the agent's change with your user account.
+  For code or agents that you do not trust, run `homefield` inside a container or a virtual machine.
+- **Each agent keeps its own permission system.**
+  `codex` runs in its operating system sandbox with write access to the checkout.
+  `claude` runs with file edits and shell commands allowed and no operating system sandbox.
+  To tighten one, define your own agent in `homefield.json`.
+- **What the harness itself guarantees.**
+  It never writes outside the temporary checkout and the data directory: paths from commits are checked, files are written after removing whatever is at the path, and git commands that run after the agent have hooks, external diff programs and file system monitors switched off.
+  Git filter drivers that an agent adds to the checkout's own configuration are not blocked.
+- **Agent output is stored.**
+  Patches and transcripts in the data directory can contain anything the agent read, including secrets from your environment.
+  The data directory stays on your machine.
+
+An agent can still influence its grade through files that are not tests, for example a test runner setting in `pyproject.toml` or `package.json`.
+Read the patch of a surprising pass.
 
 ## Development
 

@@ -78,6 +78,7 @@ export interface Usage {
 export type Outcome =
   | "agent-error"
   | "fail"
+  | "grade-error"
   | "no-change"
   | "pass"
   | "setup-error"

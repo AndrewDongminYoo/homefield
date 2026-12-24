@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -9,6 +17,7 @@ import { loadConfig } from "../src/config.ts";
 import { DEFAULT_MINE_OPTIONS, findCandidates, validateTask } from "../src/mine.ts";
 import { renderHtml } from "../src/report.ts";
 import { execute } from "../src/runner.ts";
+import { safeTarget } from "../src/sandbox.ts";
 import { Store } from "../src/store.ts";
 import type { AgentSpec, Task } from "../src/types.ts";
 
@@ -53,6 +62,8 @@ before(() => {
     join(repo, "test", "add.test.mjs"),
     'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { add } from "../calc.mjs";\ntest("add", () => assert.equal(add(2, 3), 5));\n',
   );
+  // A shared helper that the second commit does not change.
+  writeFileSync(join(repo, "test", "helper.mjs"), "export const six = 6;\n");
   git("add", "-A");
   git("commit", "-q", "-m", "feat: add");
 
@@ -62,7 +73,7 @@ before(() => {
   );
   writeFileSync(
     join(repo, "test", "mul.test.mjs"),
-    'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { mul } from "../calc.mjs";\ntest("mul", () => assert.equal(mul(2, 3), 6));\n',
+    'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { mul } from "../calc.mjs";\nimport { six } from "./helper.mjs";\ntest("mul", () => assert.equal(mul(2, 3), six));\n',
   );
   git("add", "-A");
   git("commit", "-q", "-m", "feat: add mul (#7)", "-m", "Multiply two numbers.");
@@ -164,6 +175,64 @@ test("an agent cannot pass by rewriting the tests", async () => {
   assert.equal(cheat.outcome, "fail");
 });
 
+test("an agent cannot pass by editing a test helper that the commit left alone", async () => {
+  const config = loadConfig(repo);
+  const store = new Store(data);
+  const record = await execute(
+    {
+      agent: shellAgent(
+        "helper-cheat",
+        "printf '\\nexport function mul(a, b) { return a + b; }\\n' >> calc.mjs; echo 'export const six = 5;' > test/helper.mjs",
+      ),
+      task,
+      trial: 1,
+    },
+    config,
+    store,
+    { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
+  );
+  assert.equal(record.outcome, "fail", record.testTail);
+});
+
+test("an agent that commits its own work is still graded", async () => {
+  const config = loadConfig(repo);
+  const store = new Store(data);
+  const record = await execute(
+    {
+      agent: shellAgent(
+        "committer",
+        "printf '\\nexport function mul(a, b) { return a * b; }\\n' >> calc.mjs; git add -A; git -c user.name=a -c user.email=a@b.c commit -q -m done",
+      ),
+      task,
+      trial: 1,
+    },
+    config,
+    store,
+    { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
+  );
+  assert.equal(record.outcome, "pass", record.testTail);
+  assert.equal(record.diff.files, 1);
+});
+
+test("a harness failure is recorded as not graded and does not throw", async () => {
+  const config = { ...loadConfig(repo), setup: "exit 7" };
+  const store = new Store(data);
+  const record = await execute(
+    { agent: shellAgent("never", "true"), task, trial: 1 },
+    config,
+    store,
+    { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
+  );
+  assert.equal(record.outcome, "setup-error");
+  const broken = await execute(
+    { agent: shellAgent("never", "true"), task: { ...task, parent: "0".repeat(40) }, trial: 1 },
+    loadConfig(repo),
+    store,
+    { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
+  );
+  assert.equal(broken.outcome, "grade-error");
+});
+
 test("the sandbox holds no history of the target commit", async () => {
   const config = loadConfig(repo);
   const store = new Store(data);
@@ -179,7 +248,7 @@ test("the sandbox holds no history of the target commit", async () => {
   );
   assert.ok(probe.patch);
   const patch = readFileSync(join(data, probe.patch), "utf8");
-  assert.match(patch, /\+baseline/);
+  assert.match(patch, /\+start/);
   assert.doesNotMatch(patch, /add mul/);
 });
 
@@ -208,6 +277,55 @@ test("the spec prompt names the tests and how to run them", () => {
   assert.match(prompt, /Run them with: node --test/);
   assert.doesNotMatch(prompt, /Hidden tests/);
   assert.match(task.prompt, /Hidden tests/);
+});
+
+test("the test overlay refuses paths that leave the sandbox", () => {
+  const dir = mkdtempSync(join(tmpdir(), "homefield-safe-"));
+  const outside = mkdtempSync(join(tmpdir(), "homefield-outside-"));
+  try {
+    assert.throws(() => safeTarget(dir, "../escape.txt"), /Unsafe path/);
+    assert.throws(() => safeTarget(dir, "a/../../escape.txt"), /Unsafe path/);
+    assert.throws(() => safeTarget(dir, "/etc/passwd"), /Unsafe path/);
+    symlinkSync(outside, join(dir, "test"));
+    assert.throws(() => safeTarget(dir, "test/mul.test.mjs"), /through a link/);
+    assert.ok(safeTarget(dir, "new/dir/file.txt").endsWith("new/dir/file.txt"));
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+    rmSync(outside, { force: true, recursive: true });
+  }
+});
+
+test("a symbolic link left at a test path is replaced, not written through", async () => {
+  const config = loadConfig(repo);
+  const store = new Store(data);
+  const victim = join(data, "victim.txt");
+  writeFileSync(victim, "untouched\n");
+  const record = await execute(
+    {
+      agent: shellAgent("linker", `rm -f test/mul.test.mjs && ln -s '${victim}' test/mul.test.mjs`),
+      task,
+      trial: 1,
+    },
+    config,
+    store,
+    { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
+  );
+  assert.equal(readFileSync(victim, "utf8"), "untouched\n");
+  assert.equal(record.outcome, "fail");
+});
+
+test("a process that the agent leaves behind does not hang the run", async () => {
+  const config = loadConfig(repo);
+  const store = new Store(data);
+  const started = Date.now();
+  const record = await execute(
+    { agent: shellAgent("leaver", "echo x >> calc.mjs; (sleep 60 &) ; exit 0"), task, trial: 1 },
+    config,
+    store,
+    { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
+  );
+  assert.ok(Date.now() - started < 20_000, "the run waited for the orphan");
+  assert.notEqual(record.outcome, "timeout");
 });
 
 test("an agent that runs past the limit is recorded as a timeout", async () => {

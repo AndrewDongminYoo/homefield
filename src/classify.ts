@@ -15,7 +15,8 @@ export function makeClassifier(
   const targets = config.testTargetPatterns.map((p) => new RegExp(p));
   const ignored = config.ignore.map((p) => new RegExp(p));
   return {
-    isTestTarget: (path) => targets.some((r) => r.test(basename(path))),
+    // A pattern can describe the file name alone or the whole path.
+    isTestTarget: (path) => targets.some((r) => r.test(basename(path)) || r.test(path)),
     // Test patterns win over ignore patterns: a fixture such as
     // tests/fixtures/sample.md is part of the grading material.
     kind: (path) =>
@@ -27,7 +28,9 @@ export function makeClassifier(
   };
 }
 
-const TRAILER = /^(co-authored-by|signed-off-by|reviewed-by|refs?|closes?|fixes|resolves?)\b.*$/gim;
+// A trailer has a colon or an issue number. Prose such as "Fixes the crash" stays.
+const TRAILER =
+  /^(?:(?:co-authored-by|signed-off-by|reviewed-by|refs?|closes?|fixe[sd]|resolve[sd]?):.*|(?:refs?|closes?|fixe[sd]|resolve[sd]?)\s+#\d+.*)$/gim;
 
 /** Turn a commit message into the instruction that the agent receives. */
 export function buildPrompt(subject: string, body: string): string {

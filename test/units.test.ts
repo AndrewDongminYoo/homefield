@@ -16,7 +16,7 @@ import {
   DEFAULT_TEST_PATTERNS,
   DEFAULT_TEST_TARGET_PATTERNS,
 } from "../src/config.ts";
-import { parseLog } from "../src/mine.ts";
+import { parseNameStatus } from "../src/mine.ts";
 import { failureLine, sizeRatios, verdict } from "../src/report.ts";
 import { plan } from "../src/runner.ts";
 import { pairwise, summarize } from "../src/stats.ts";
@@ -45,6 +45,8 @@ test("only runnable test files become test targets", () => {
   assert.equal(classifier.isTestTarget("tests/conftest.py"), false);
   assert.equal(classifier.isTestTarget("tests/fixtures/input.toml"), false);
   assert.equal(classifier.isTestTarget("src/a.spec.ts"), true);
+  assert.equal(classifier.isTestTarget("tests/cli.rs"), true);
+  assert.equal(classifier.isTestTarget("src/lib.rs"), false);
 });
 
 test("prompt drops the pull request number and trailers", () => {
@@ -55,20 +57,19 @@ test("prompt drops the pull request number and trailers", () => {
   assert.match(prompt, /fix\(cli\): reject directories\n/);
   assert.match(prompt, /A directory path crashed the reader\./);
   assert.doesNotMatch(prompt, /#42|Co-authored-by|Refs/);
+  const prose = buildPrompt("fix: x", "Fixes the crash when the file is empty.\nCloses #9");
+  assert.match(prose, /Fixes the crash when the file is empty\./);
+  assert.doesNotMatch(prose, /Closes/);
 });
 
-test("parseLog reads fields and file statuses", () => {
-  const text =
-    "\x1eabc123\x1fdef456\x1f2026-12-01T00:00:00+09:00\x1ffeat: x\x1fbody line\n\x1f\nM\tsrc/a.py\nA\ttests/test_a.py\nD\told.py\n";
-  const [commit] = parseLog(text);
-  assert.equal(commit?.sha, "abc123");
-  assert.deepEqual(commit?.parents, ["def456"]);
-  assert.equal(commit?.body, "body line");
-  assert.deepEqual(commit?.files, [
+test("parseNameStatus reads NUL-separated entries, including odd paths", () => {
+  const text = "M\0src/a.py\0A\0tests/test a\tb.py\0D\0old.py\0R100\0x\0";
+  assert.deepEqual(parseNameStatus(text), [
     { path: "src/a.py", status: "M" },
-    { path: "tests/test_a.py", status: "A" },
+    { path: "tests/test a\tb.py", status: "A" },
     { path: "old.py", status: "D" },
   ]);
+  assert.deepEqual(parseNameStatus(""), []);
 });
 
 test("buildArgs drops the model flag when no model is requested", () => {

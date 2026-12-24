@@ -1,4 +1,4 @@
-import { drift, median, pairwise, summarize } from "./stats.ts";
+import { drift, isGraded, median, pairwise, summarize } from "./stats.ts";
 import type { AgentSummary, Drift, Pairwise } from "./stats.ts";
 import type { Mode, Outcome, RunRecord, Task } from "./types.ts";
 
@@ -64,8 +64,9 @@ function pValue(p: number): string {
 }
 
 const OUTCOME_LABEL: Record<Outcome, string> = {
-  "agent-error": "error",
+  "agent-error": "agent error",
   fail: "fail",
+  "grade-error": "not graded",
   "no-change": "no change",
   pass: "pass",
   "setup-error": "setup",
@@ -88,7 +89,9 @@ export function verdict(summaries: readonly AgentSummary[], pairs: readonly Pair
     return `${first.agent} solved ${first.passes} of ${first.n} runs. Add a second agent to compare.`;
   }
   if (first.rate === second.rate) {
-    return `${first.agent} and ${second.agent} are tied at ${first.passes} of ${first.n} solved.`;
+    return first.n === second.n
+      ? `${first.agent} and ${second.agent} are tied at ${first.passes} of ${first.n} solved.`
+      : `${first.agent} (${first.passes} of ${first.n}) and ${second.agent} (${second.passes} of ${second.n}) solved the same share.`;
   }
   const pair = pairs.find(
     (p) => (p.a === first.agent && p.b === second.agent) || (p.a === second.agent && p.b === first.agent),
@@ -96,7 +99,10 @@ export function verdict(summaries: readonly AgentSummary[], pairs: readonly Pair
   const lead = `${first.agent} solved ${first.passes} of ${first.n}, ${second.agent} solved ${second.passes} of ${second.n}.`;
   if (!pair) return lead;
   const discordant = pair.onlyA + pair.onlyB;
-  return pair.p < 0.05
+  // The paired test counts shared tasks only. Name a winner only when it
+  // agrees with the overall ranking.
+  const leaderWins = pair.a === first.agent ? pair.onlyA > pair.onlyB : pair.onlyB > pair.onlyA;
+  return pair.p < 0.05 && leaderWins
     ? `${lead} On the ${pair.tasks} shared tasks the gap is unlikely to be chance (${pValue(pair.p)}).`
     : `${lead} They disagree on ${discordant} of ${pair.tasks} shared tasks, which is too few to call a winner (${pValue(pair.p)}).`;
 }
@@ -125,7 +131,7 @@ function leaderboard(summaries: readonly AgentSummary[], sizes: ReadonlyMap<stri
           <span class="models">${esc(modelLine(s))}</span>
         </th>
         <td class="rate">
-          <div class="ratehead"><strong>${pct(s.rate)}</strong><span>${s.passes} of ${s.n}${other ? ` · ${esc(other)}` : ""}</span></div>
+          <div class="ratehead"><strong>${pct(s.rate)}</strong><span>${s.passes} of ${s.n} graded${other ? `, ${esc(other)}` : ""}</span></div>
           <div class="bar" role="img" aria-label="Pass rate ${pct(s.rate)}, 95% interval ${pct(lo)} to ${pct(hi)}">
             <i class="fill" style="width:${(s.rate * 100).toFixed(1)}%"></i>
             <i class="ci" style="left:${(lo * 100).toFixed(1)}%;width:${((hi - lo) * 100).toFixed(1)}%"></i>
@@ -218,7 +224,9 @@ function byRepository(tasks: readonly Task[], runs: readonly RunRecord[], agents
     .map((agent) => {
       const cells = repos
         .map((repo) => {
-          const list = runs.filter((r) => r.agent === agent && repoOf.get(r.task) === repo);
+          const list = runs.filter(
+            (r) => r.agent === agent && repoOf.get(r.task) === repo && isGraded(r),
+          );
           const passes = list.filter((r) => r.outcome === "pass").length;
           return `<td class="num">${list.length === 0 ? "not run" : `${passes} of ${list.length}`}</td>`;
         })
@@ -274,7 +282,9 @@ function timeline(runs: readonly RunRecord[], agents: readonly string[]): string
   const charts = agents
     .map((agent) => {
       const points = days.flatMap((day, i) => {
-        const list = runs.filter((r) => r.agent === agent && r.startedAt.startsWith(day));
+        const list = runs.filter(
+          (r) => r.agent === agent && r.startedAt.startsWith(day) && isGraded(r),
+        );
         if (list.length === 0) return [];
         const rate = list.filter((r) => r.outcome === "pass").length / list.length;
         const models = [...new Set(list.flatMap((r) => r.usage.models))].sort().join(", ");
@@ -421,8 +431,9 @@ thead th { font: 500 12px/1.3 var(--mono); color: var(--muted); text-transform: 
 .chip { display: inline-flex; align-items: baseline; gap: 7px; padding: 4px 10px; margin: 0 4px 4px 0; border-radius: 3px; font: 600 13px/1.4 var(--mono); border-left: 4px solid; cursor: default; }
 .chip small { font-weight: 400; font-size: 12px; opacity: 0.8; }
 .chip.pass { background: var(--pass-bg); color: var(--pass); }
-.chip.fail, .chip.agent-error, .chip.setup-error { background: var(--fail-bg); color: var(--fail); }
+.chip.fail { background: var(--fail-bg); color: var(--fail); }
 .chip.timeout, .chip.no-change { background: var(--warn-bg); color: var(--warn); }
+.chip.agent-error, .chip.setup-error, .chip.grade-error { color: var(--muted); border-color: var(--muted); background: var(--paper); }
 .chip.none { color: var(--muted); border-color: var(--rule); font-weight: 400; }
 .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font: 600 12.5px/1.5 var(--mono); border: 1px solid; white-space: nowrap; }
 .pill.stable, .pill.improved { color: var(--pass); background: var(--pass-bg); }
@@ -495,7 +506,7 @@ function modeSection(mode: Mode, input: ReportInput): string {
 function modeComparison(runs: readonly RunRecord[]): string {
   const agents = [...new Set(runs.map((r) => r.agent))].sort();
   const cell = (agent: string, mode: Mode) => {
-    const list = runs.filter((r) => r.agent === agent && modeOf(r) === mode);
+    const list = runs.filter((r) => r.agent === agent && modeOf(r) === mode && isGraded(r));
     const passes = list.filter((r) => r.outcome === "pass").length;
     return list.length === 0
       ? `<td class="num">not run</td>`
@@ -507,7 +518,7 @@ function modeComparison(runs: readonly RunRecord[]): string {
   return `
   <section>
     <h2>What a precise request is worth</h2>
-    <p>The same tasks, once with only the commit message and once with the failing tests in hand. The gap is the share of failures that came from an unclear request and not from the agent.</p>
+    <p>Solved runs with only the commit message, and with the failing tests in hand. A large gap suggests that the commit messages leave out what the tests demand. Compare rows only where both modes ran the same tasks.</p>
     <div class="scroll">
     <table>
       <thead><tr><th scope="col">Agent</th><th scope="col" class="num">${MODE_TITLE.blind}</th><th scope="col" class="num">${MODE_TITLE.spec}</th></tr></thead>
@@ -526,6 +537,7 @@ export function renderHtml(input: ReportInput): string {
   const agents = summaries.map((s) => s.agent);
   const drifts = drift(primaryRuns, {
     alpha: 0.05,
+    baselineDays: 28,
     minRuns: 5,
     now: input.generatedAt,
     windowDays: input.windowDays,
@@ -564,7 +576,7 @@ export function renderHtml(input: ReportInput): string {
 
   <section>
     <h2>Change over time</h2>
-    <p>The same tasks, run again later, show whether an agent got better or worse. This compares the last ${input.windowDays} days with everything before and lists any change in the models that the agent reported.</p>
+    <p>The same tasks, run again later, show whether an agent got better or worse. This compares the last ${input.windowDays} days with the 28 days before, on the tasks that ran in both periods, and lists any change in the models that the agent reported.</p>
     ${driftTable(drifts, input.windowDays)}
     ${timeline(primaryRuns, agents)}
   </section>
@@ -579,6 +591,8 @@ export function renderHtml(input: ReportInput): string {
       <li>If a repository is public, a model may have seen these commits in training. The comparison is most trustworthy on private code.</li>
       <li>Passing the original tests does not prove the change is what a reviewer would merge. Read the saved patches before you decide.</li>
       <li>Each agent ran with the owner's own configuration: instruction files, hooks, skills and default model. The result describes the agent as it is used here.</li>
+      <li>A run that ended without a verdict, such as a usage limit or a broken setup, is shown but left out of every rate.</li>
+      <li>Intervals treat every run as independent. Repeated trials of one task are not, so with several trials the true uncertainty is wider than shown.</li>
       <li>Cost is the figure that the agent itself printed. Agents that print no cost show n/a, and subscription plans do not bill these amounts.</li>
     </ul>
   </section>

@@ -5,40 +5,20 @@ import {
   configuredCodexModel,
   parseOutput,
 } from "./agents.ts";
-import { run, tail } from "./proc.ts";
-import { specPrompt } from "./classify.ts";
+import { makeClassifier, specPrompt } from "./classify.ts";
+import { run, shell, tail } from "./proc.ts";
 import {
   createSandbox,
   diffAgainstBaseline,
   overlayTests,
+  restoreTestSide,
   runTests,
+  sandboxEnv,
+  snapshot,
   testCommand,
 } from "./sandbox.ts";
 import type { Store } from "./store.ts";
 import type { AgentSpec, Mode, Outcome, RepoConfig, RunRecord, Task } from "./types.ts";
-
-async function snapshot(dir: string, message: string): Promise<void> {
-  await run("git", ["add", "-A"], { cwd: dir });
-  await run(
-    "git",
-    [
-      "-c",
-      "user.name=homefield",
-      "-c",
-      "user.email=homefield@localhost",
-      "-c",
-      "commit.gpgsign=false",
-      "-c",
-      "core.hooksPath=/dev/null",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      message,
-    ],
-    { cwd: dir },
-  );
-}
 
 export interface RunPlanItem {
   agent: AgentSpec;
@@ -69,12 +49,14 @@ export function plan(
 
 export interface ExecuteOptions {
   agentTimeoutMs: number;
+  keepSandbox?: boolean;
   /** Default: `spec`. */
   mode?: Mode;
-  keepSandbox?: boolean;
   repo: string;
   testTimeoutMs: number;
 }
+
+const NO_DIFF = { added: 0, deleted: 0, files: 0 };
 
 export async function execute(
   item: RunPlanItem,
@@ -84,110 +66,108 @@ export async function execute(
 ): Promise<RunRecord> {
   const { agent, task, trial } = item;
   const runId = `${new Date().toISOString().replace(/[-:.]/g, "").slice(0, 15)}-${randomBytes(3).toString("hex")}`;
-  const startedAt = new Date().toISOString();
-  const version = await agentVersion(agent);
-  const sandbox = await createSandbox(options.repo, task.parent);
   const mode: Mode = options.mode ?? "spec";
   const base = {
     agent: agent.name,
+    agentVersion: await agentVersion(agent),
     mode,
-    agentVersion: version,
     requestedModel: agent.model,
     runId,
-    startedAt,
+    startedAt: new Date().toISOString(),
     task: task.id,
     trial,
   };
+  // What is known so far. A failure of the harness itself keeps these values.
+  let partial: Pick<RunRecord, "agentMs" | "diff" | "patch" | "transcript" | "usage"> = {
+    agentMs: 0,
+    diff: NO_DIFF,
+    usage: { models: [] },
+  };
+  const finish = (
+    outcome: Outcome,
+    testExit: number | null,
+    testTail: string,
+  ): RunRecord => ({
+    ...base,
+    ...partial,
+    finishedAt: new Date().toISOString(),
+    outcome,
+    testExit,
+    testTail,
+  });
+
+  let sandbox: Awaited<ReturnType<typeof createSandbox>> | undefined;
   try {
+    sandbox = await createSandbox(options.repo, task.parent);
+    const dir = sandbox.dir;
+    const env = sandboxEnv(dir, agent.dropEnv);
+
     // Dependencies are installed before the agent starts, so that install
     // time is not charged to the agent and its own test runs work.
-    const env: NodeJS.ProcessEnv = { ...process.env };
-    for (const name of agent.dropEnv ?? []) delete env[name];
-    delete env["VIRTUAL_ENV"];
     if (config.setup) {
-      const setup = await run("/bin/sh", ["-c", config.setup], {
-        cwd: sandbox.dir,
-        env,
-        timeoutMs: options.testTimeoutMs,
-      });
+      const setup = await shell(config.setup, { cwd: dir, env, timeoutMs: options.testTimeoutMs });
       if (setup.code !== 0) {
-        return {
-          ...base,
-          agentMs: 0,
-          diff: { added: 0, deleted: 0, files: 0 },
-          finishedAt: new Date().toISOString(),
-          outcome: "setup-error",
-          testExit: setup.code,
-          testTail: tail(`${setup.stdout}\n${setup.stderr}`, 20),
-          usage: { models: [] },
-        };
+        return finish("setup-error", setup.code, tail(`${setup.stdout}\n${setup.stderr}`, 20));
       }
-      // Setup output such as a virtual environment must not count as agent work.
-      await snapshot(sandbox.dir, "setup");
     }
-
     let prompt = task.prompt;
     if (mode === "spec") {
-      // The tests become part of the starting point, so the recorded diff
-      // holds only what the agent changed.
-      await overlayTests(options.repo, task.sha, task.testFiles, sandbox.dir);
-      await snapshot(sandbox.dir, "tests");
+      await overlayTests(options.repo, task.sha, task.testFiles, dir);
       prompt = specPrompt(task.prompt, task.testTargets, testCommand(config, task));
     }
+    // Setup output and, in spec mode, the tests are part of the starting
+    // point, so the recorded diff holds only what the agent changed.
+    const start = await snapshot(dir, "start");
 
-    const agentRun = await run(agent.command, buildArgs(agent, prompt, sandbox.dir), {
-      cwd: sandbox.dir,
+    const agentRun = await run(agent.command, buildArgs(agent, prompt, dir), {
+      cwd: dir,
       env,
       input: agent.promptVia === "stdin" ? prompt : undefined,
       timeoutMs: options.agentTimeoutMs,
     });
-    const transcript = store.saveTranscript(runId, agentRun.stdout, agentRun.stderr);
-    const parsed = parseOutput(agent, agentRun.stdout);
-    const { error, ...usage } = parsed;
+    const { error, ...usage } = parseOutput(agent, agentRun.stdout);
     if (usage.models.length === 0) {
       const fallback =
         agent.model ?? (agent.parser === "codex-jsonl" ? configuredCodexModel() : undefined);
       if (fallback) usage.models = [`${fallback} (configured)`];
     }
-
-    const diff = await diffAgainstBaseline(sandbox.dir);
-    const patch = diff.files > 0 ? store.savePatch(runId, diff.patch) : undefined;
-
-    let outcome: Outcome;
-    let testExit: number | null = null;
-    let testTail = "";
-    if (agentRun.timedOut) {
-      outcome = "timeout";
-    } else if (diff.files === 0) {
-      outcome = agentRun.code === 0 && !error ? "no-change" : "agent-error";
-      testTail = tail(`${error ?? ""}\n${agentRun.stderr}`, 20);
-    } else {
-      outcome = "fail";
-    }
-    // A partial change is still graded: an agent that ran out of time or
-    // exited with an error may have finished the work.
-    if (diff.files > 0) {
-      await overlayTests(options.repo, task.sha, task.testFiles, sandbox.dir);
-      const tests = await runTests(config, task, sandbox.dir, options.testTimeoutMs);
-      testExit = tests.exit;
-      testTail = tests.output;
-      if (!tests.setupFailed && !tests.timedOut && tests.exit === 0) {
-        outcome = agentRun.timedOut ? "timeout" : "pass";
-      }
-    }
-    return {
-      ...base,
+    const diff = await diffAgainstBaseline(dir, start);
+    partial = {
       agentMs: agentRun.ms,
       diff: { added: diff.added, deleted: diff.deleted, files: diff.files },
-      finishedAt: new Date().toISOString(),
-      outcome,
-      patch,
-      testExit,
-      testTail,
-      transcript,
+      patch: diff.files > 0 ? store.savePatch(runId, diff.patch) : undefined,
+      transcript: store.saveTranscript(runId, agentRun.stdout, agentRun.stderr),
       usage,
     };
+
+    if (diff.files === 0) {
+      if (agentRun.timedOut) return finish("timeout", null, "");
+      return finish(
+        agentRun.code === 0 && !error ? "no-change" : "agent-error",
+        null,
+        tail(`${error ?? ""}\n${agentRun.stderr}`, 20),
+      );
+    }
+
+    // A partial change is still graded: an agent that ran out of time or
+    // exited with an error may have finished the work.
+    await restoreTestSide(dir, start, makeClassifier(config));
+    await overlayTests(options.repo, task.sha, task.testFiles, dir);
+    const tests = await runTests(config, task, dir, options.testTimeoutMs);
+    if (tests.setupFailed || tests.timedOut) {
+      // The harness could not get a verdict. This says nothing about the change.
+      return finish("grade-error", tests.exit, tests.output);
+    }
+    const passed = tests.exit === 0;
+    return finish(
+      agentRun.timedOut ? "timeout" : passed ? "pass" : "fail",
+      tests.exit,
+      tests.output,
+    );
+  } catch (error) {
+    // One broken run must not lose the batch or the cost already spent on it.
+    return finish("grade-error", null, error instanceof Error ? error.message : String(error));
   } finally {
-    if (!options.keepSandbox) sandbox.dispose();
+    if (!options.keepSandbox) sandbox?.dispose();
   }
 }

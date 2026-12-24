@@ -64,6 +64,8 @@ export function median(values: readonly number[]): number | undefined {
 export interface AgentSummary {
   agent: string;
   ci: [number, number];
+  /** Runs without a verdict. Not part of `n`. */
+  errors: number;
   costPerPass?: number;
   medianMs?: number;
   /** Share of the reported cost per model, for the runs that carry a breakdown. */
@@ -79,13 +81,26 @@ export interface AgentSummary {
   versions: string[];
 }
 
+/**
+ * Outcomes in which the harness or the service failed before a verdict
+ * existed: a usage limit, a broken setup, a test run that timed out. They say
+ * nothing about the quality of the agent, so they are counted apart and stay
+ * out of every rate.
+ */
+const ERRORS: ReadonlySet<Outcome> = new Set(["agent-error", "grade-error", "setup-error"]);
+
+export function isGraded(run: Pick<RunRecord, "outcome">): boolean {
+  return !ERRORS.has(run.outcome);
+}
+
 export function summarize(runs: readonly RunRecord[]): AgentSummary[] {
   const byAgent = Map.groupBy(runs, (r) => r.agent);
   const summaries: AgentSummary[] = [];
-  for (const [agent, list] of byAgent) {
+  for (const [agent, all] of byAgent) {
+    const list = all.filter(isGraded);
     const passes = list.filter((r) => r.outcome === "pass").length;
     const outcomes: Partial<Record<Outcome, number>> = {};
-    for (const r of list) outcomes[r.outcome] = (outcomes[r.outcome] ?? 0) + 1;
+    for (const r of all) outcomes[r.outcome] = (outcomes[r.outcome] ?? 0) + 1;
     const costs = list.map((r) => r.usage.costUsd).filter((c) => c !== undefined);
     const totalCost =
       costs.length === list.length ? costs.reduce((s, c) => s + c, 0) : undefined;
@@ -103,6 +118,7 @@ export function summarize(runs: readonly RunRecord[]): AgentSummary[] {
     summaries.push({
       agent,
       ci: wilson(passes, list.length),
+      errors: all.length - list.length,
       modelCostShare,
       costPerPass: totalCost !== undefined && passes > 0 ? totalCost / passes : undefined,
       medianMs: median(list.map((r) => r.agentMs)),
@@ -134,7 +150,7 @@ export interface Pairwise {
 /** Compare agents on the tasks that both attempted. A task counts as solved when most trials pass. */
 export function pairwise(runs: readonly RunRecord[]): Pairwise[] {
   const solved = new Map<string, Map<string, boolean>>();
-  for (const [agent, list] of Map.groupBy(runs, (r) => r.agent)) {
+  for (const [agent, list] of Map.groupBy(runs.filter(isGraded), (r) => r.agent)) {
     const perTask = new Map<string, boolean>();
     for (const [task, trials] of Map.groupBy(list, (r) => r.task)) {
       const passes = trials.filter((r) => r.outcome === "pass").length;
@@ -190,22 +206,33 @@ export interface Drift {
 
 export interface DriftOptions {
   alpha: number;
+  /** The baseline is this many days before the recent window. */
+  baselineDays: number;
   minRuns: number;
   now: Date;
   windowDays: number;
 }
 
 /**
- * Compare the last `windowDays` with everything before it, per agent.
- * Same tasks, same harness: a drop that is unlikely under chance is evidence
- * that the agent or the model behind it changed.
+ * Compare the last `windowDays` with the `baselineDays` before them, per agent.
+ * Only tasks that were run in both periods count, so a different mix of tasks
+ * cannot look like a change in the agent. Pass runs of one mode only.
+ *
+ * The baseline has an end: after a model switch, the old model leaves the
+ * baseline and the verdict returns to stable.
  */
 export function drift(runs: readonly RunRecord[], options: DriftOptions): Drift[] {
   const cutoff = options.now.getTime() - options.windowDays * 86400_000;
+  const oldest = cutoff - options.baselineDays * 86400_000;
   const out: Drift[] = [];
-  for (const [agent, list] of Map.groupBy(runs, (r) => r.agent)) {
-    const recent = list.filter((r) => Date.parse(r.startedAt) >= cutoff);
-    const baseline = list.filter((r) => Date.parse(r.startedAt) < cutoff);
+  for (const [agent, all] of Map.groupBy(runs.filter(isGraded), (r) => r.agent)) {
+    const at = (r: RunRecord) => Date.parse(r.startedAt);
+    const recentAll = all.filter((r) => at(r) >= cutoff);
+    const baselineAll = all.filter((r) => at(r) < cutoff && at(r) >= oldest);
+    const before = new Set(baselineAll.map((r) => r.task));
+    const shared = new Set(recentAll.map((r) => r.task).filter((task) => before.has(task)));
+    const recent = recentAll.filter((r) => shared.has(r.task));
+    const baseline = baselineAll.filter((r) => shared.has(r.task));
     const count = (rs: RunRecord[]) => ({
       n: rs.length,
       passes: rs.filter((r) => r.outcome === "pass").length,

@@ -68,6 +68,38 @@ test("summarize ranks by pass rate and computes cost per solved task", () => {
   assert.deepEqual(second?.outcomes, { fail: 1, pass: 1 });
 });
 
+test("runs without a verdict stay out of the rate", () => {
+  const runs = [
+    record("a", "t1", "pass"),
+    record("a", "t2", "agent-error"),
+    record("a", "t3", "grade-error"),
+    record("a", "t4", "setup-error"),
+    record("a", "t5", "fail"),
+  ];
+  const [summary] = summarize(runs);
+  assert.equal(summary?.n, 2);
+  assert.equal(summary?.passes, 1);
+  assert.equal(summary?.errors, 3);
+  assert.equal(summary?.rate, 0.5);
+});
+
+test("drift compares shared tasks inside a bounded baseline", () => {
+  const now = new Date("2026-12-24T12:00:00.000Z");
+  const runs: RunRecord[] = [];
+  for (let i = 0; i < 6; i += 1) {
+    // Hard tasks ran only recently and all failed; they have no baseline.
+    runs.push(record("a", `hard${i}`, "fail", "2026-12-23T10:00:00.000Z"));
+    runs.push(record("a", `easy${i}`, "pass", "2026-12-10T10:00:00.000Z"));
+    runs.push(record("a", `easy${i}`, "pass", "2026-12-23T10:00:00.000Z"));
+    // An old model that left the baseline window long ago.
+    runs.push(record("a", `easy${i}`, "pass", "2026-09-01T10:00:00.000Z", ["ancient"]));
+  }
+  const [row] = drift(runs, { alpha: 0.05, baselineDays: 28, minRuns: 5, now, windowDays: 7 });
+  assert.equal(row?.verdict, "stable");
+  assert.deepEqual(row?.recent, { n: 6, passes: 6 });
+  assert.deepEqual(row?.modelsRemoved, []);
+});
+
 test("pairwise counts only shared tasks", () => {
   const runs = [
     record("a", "t1", "pass"),
@@ -84,7 +116,7 @@ test("pairwise counts only shared tasks", () => {
 });
 
 test("drift reports a regression, a model change and thin data", () => {
-  const old = "2026-12-01T10:00:00.000Z";
+  const old = "2026-12-05T10:00:00.000Z";
   const recent = "2026-12-23T10:00:00.000Z";
   const runs: RunRecord[] = [];
   for (let i = 0; i < 12; i += 1) {
@@ -96,6 +128,7 @@ test("drift reports a regression, a model change and thin data", () => {
   runs.push(record("thin", "t0", "pass", recent));
   const rows = drift(runs, {
     alpha: 0.05,
+    baselineDays: 28,
     minRuns: 5,
     now: new Date("2026-12-24T12:00:00.000Z"),
     windowDays: 7,

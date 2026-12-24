@@ -6,11 +6,12 @@ import { drift } from "./stats.ts";
 import { flagNumber, flagString, parseArgs } from "./args.ts";
 import type { Parsed } from "./args.ts";
 import { loadConfig } from "./config.ts";
-import { DEFAULT_MINE_OPTIONS, findCandidates, validateTask } from "./mine.ts";
+import { DEFAULT_MINE_OPTIONS, findCandidates, isFinal, validateTask } from "./mine.ts";
 import { agentVersion, PRESETS, resolveAgent } from "./agents.ts";
 import { makeClassifier } from "./classify.ts";
 import { patchStats } from "./patch.ts";
-import { run } from "./proc.ts";
+import { killAllChildren, run } from "./proc.ts";
+import { disposeAllSandboxes } from "./sandbox.ts";
 import { execute, plan } from "./runner.ts";
 import { defaultDataDir, Store } from "./store.ts";
 import type { AgentSpec, RunRecord, Task } from "./types.ts";
@@ -19,7 +20,7 @@ const HELP = `homefield - benchmark coding agents on your own repository
 
 Usage:
   homefield doctor                    Check that the agent programs are installed.
-  homefield mine    [--scan 400] [--limit 20] [--no-validate]
+  homefield mine    [--scan 400] [--limit 20] [--revalidate]
                                       Turn commits into graded tasks.
   homefield tasks   [--json]          List the tasks.
   homefield run     --agents claude,codex [--mode spec|blind] [--tasks 5] [--trials 1]
@@ -28,7 +29,8 @@ Usage:
   homefield report  [--out report.html] [--open] [--repos a,b,c]
                                       Write the scoreboard.
   homefield show    <run id>          Print one run with its test output and patch.
-  homefield drift   [--window-days 7] Exit 3 when an agent regressed or changed model.
+  homefield drift   [--window-days 7] [--mode spec]
+                                      Exit 3 when an agent regressed or changed model.
 
 Common flags:
   --repo <dir>      Repository to benchmark. Default: current directory.
@@ -91,9 +93,22 @@ async function report(parsed: Parsed, sources: readonly ReportSource[]): Promise
   return 0;
 }
 
+/** On Ctrl-C, stop the agents and remove the sandboxes before leaving. */
+function installInterruptHandler(): void {
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+      killAllChildren();
+      disposeAllSandboxes();
+      process.stderr.write(`\nhomefield: stopped by ${signal}; finished runs are saved\n`);
+      process.exit(130);
+    });
+  }
+}
+
 async function main(): Promise<number> {
+  installInterruptHandler();
   const [command, ...rest] = process.argv.slice(2);
-  const parsed = parseArgs(rest, ["no-validate", "open", "json", "help", "keep", "resume"]);
+  const parsed = parseArgs(rest, ["revalidate", "open", "json", "help", "keep", "resume"]);
   if (!command || command === "help" || command === "--help" || parsed.flags.has("help")) {
     process.stdout.write(HELP);
     return 0;
@@ -143,12 +158,9 @@ async function main(): Promise<number> {
     for (const candidate of candidates) {
       if (accepted.length >= limit) break;
       const previous = known.get(candidate.id);
-      if (previous?.validation) {
+      // A setup failure or a timeout is checked again; a real verdict is kept.
+      if (previous?.validation && isFinal(previous.validation) && !parsed.flags.has("revalidate")) {
         if (previous.validation.failToPass) accepted.push(previous);
-        continue;
-      }
-      if (parsed.flags.has("no-validate")) {
-        accepted.push(candidate);
         continue;
       }
       const validation = await validateTask(repo, config, candidate, timeoutMs);
@@ -260,8 +272,12 @@ async function main(): Promise<number> {
 
   if (command === "drift") {
     const windowDays = flagNumber(parsed, "window-days", 7);
-    const rows = drift(store.loadRuns(), {
+    // One mode at a time: a blind batch after spec batches is not a regression.
+    const driftMode = flagString(parsed, "mode") ?? "spec";
+    const sameMode = store.loadRuns().filter((r) => (r.mode ?? "blind") === driftMode);
+    const rows = drift(sameMode, {
       alpha: flagNumber(parsed, "alpha", 0.05),
+      baselineDays: flagNumber(parsed, "baseline-days", 28),
       minRuns: flagNumber(parsed, "min-runs", 5),
       now: new Date(),
       windowDays,

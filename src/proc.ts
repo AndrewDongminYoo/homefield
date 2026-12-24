@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 
 export interface ProcResult {
   code: number | null;
@@ -18,6 +18,21 @@ export interface ProcOptions {
 }
 
 const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
+const EXIT_GRACE_MS = 2000;
+
+/** Process groups that are running now, so that an interrupt can stop them. */
+const liveGroups = new Set<number>();
+
+export function killAllChildren(): void {
+  for (const pid of liveGroups) {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // The group is already gone.
+    }
+  }
+  liveGroups.clear();
+}
 
 class TailBuffer {
   private chunks: Buffer[] = [];
@@ -60,6 +75,7 @@ export function run(
       env: opts.env ?? process.env,
       stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
+    if (child.pid !== undefined) liveGroups.add(child.pid);
     const killTree = (signal: NodeJS.Signals) => {
       if (child.pid === undefined) return;
       try {
@@ -82,6 +98,7 @@ export function run(
       settled = true;
       if (timer) clearTimeout(timer);
       if (hardTimer) clearTimeout(hardTimer);
+      if (child.pid !== undefined) liveGroups.delete(child.pid);
       resolve({
         code,
         ms: Date.now() - started,
@@ -97,10 +114,30 @@ export function run(
       finish(null);
     });
     child.on("close", (code) => finish(code));
+    child.on("exit", (code) => {
+      // The program is gone, but a process it left behind can hold the pipes
+      // open and keep running. Stop the whole group, then stop waiting.
+      setTimeout(() => {
+        killTree("SIGKILL");
+        finish(code);
+      }, EXIT_GRACE_MS).unref();
+    });
     if (opts.input !== undefined && child.stdin) {
       child.stdin.on("error", () => {});
       child.stdin.end(opts.input);
     }
+  });
+}
+
+/** Run a program and return its standard output as bytes. Throws when it fails. */
+export function runBytes(cmd: string, args: readonly string[]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      cmd,
+      [...args],
+      { encoding: "buffer", maxBuffer: 512 * 1024 * 1024 },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    );
   });
 }
 

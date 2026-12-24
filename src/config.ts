@@ -14,6 +14,8 @@ export const DEFAULT_TEST_TARGET_PATTERNS = [
   String.raw`^test_.*\.py$`,
   String.raw`_test\.(py|dart|go|rb|exs?)$`,
   String.raw`\.(test|spec)\.[cm]?[jt]sx?$`,
+  // Cargo integration tests. Unit tests inside src/ are not detected.
+  String.raw`(^|/)tests/[^/]+\.rs$`,
 ];
 
 export const DEFAULT_IGNORE = [

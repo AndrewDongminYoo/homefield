@@ -1,6 +1,6 @@
 import { buildPrompt, makeClassifier } from "./classify.ts";
 import { run } from "./proc.ts";
-import { createSandbox, overlayTests, overlayTree, runTests } from "./sandbox.ts";
+import { createSandbox, materialize, overlayTests, runTests } from "./sandbox.ts";
 import type { ChangedFile, FileStatus, RepoConfig, Task, Validation } from "./types.ts";
 
 export interface MineOptions {
@@ -27,56 +27,70 @@ export interface RawCommit {
   subject: string;
 }
 
-const RECORD = "\x1e";
-const FIELD = "\x1f";
+const HASH = /^[0-9a-f]{40,64}$/;
 
-export function parseLog(text: string): RawCommit[] {
-  const commits: RawCommit[] = [];
-  for (const record of text.split(RECORD)) {
-    const parts = record.split(FIELD);
-    if (parts.length < 6) continue;
-    const [sha, parents, date, subject, body, rest] = parts as [
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-    ];
-    const files: ChangedFile[] = [];
-    for (const line of rest.split("\n")) {
-      const match = /^([ADM])\t(.+)$/.exec(line);
-      if (match) files.push({ path: match[2]!, status: match[1] as FileStatus });
+/** Parse `git diff-tree --name-status -z` output: status, NUL, path, NUL, and so on. */
+export function parseNameStatus(text: string): ChangedFile[] {
+  const tokens = text.split("\0");
+  const files: ChangedFile[] = [];
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const status = tokens[i]!;
+    const path = tokens[i + 1]!;
+    if ((status === "A" || status === "D" || status === "M") && path !== "") {
+      files.push({ path, status: status as FileStatus });
     }
+  }
+  return files;
+}
+
+/**
+ * Read the history in separate, unambiguous steps. Hashes come from one call
+ * and are checked. File lists use NUL separators, which a commit message
+ * cannot contain, so message text can never be read as a file path.
+ */
+export async function readHistory(repo: string, scan: number): Promise<RawCommit[]> {
+  const log = await run(
+    "git",
+    ["-C", repo, "log", "--no-merges", "--max-count", String(scan), "--format=%H %P"],
+    { maxBytes: 64 * 1024 * 1024 },
+  );
+  if (log.code !== 0) throw new Error(`git log failed: ${log.stderr}`);
+  const commits: RawCommit[] = [];
+  for (const line of log.stdout.split("\n")) {
+    const [sha, ...parents] = line.trim().split(" ");
+    if (!sha || !HASH.test(sha) || parents.length !== 1 || !HASH.test(parents[0]!)) continue;
+    const tree = await run(
+      "git",
+      ["-C", repo, "diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", "-z", sha],
+      { maxBytes: 64 * 1024 * 1024 },
+    );
+    if (tree.code !== 0) continue;
     commits.push({
-      body: body.trim(),
-      date,
-      files,
-      parents: parents.split(" ").filter(Boolean),
-      sha: sha.trim(),
-      subject,
+      body: "",
+      date: "",
+      files: parseNameStatus(tree.stdout),
+      parents,
+      sha,
+      subject: "",
     });
   }
   return commits;
 }
 
-export async function readHistory(repo: string, scan: number): Promise<RawCommit[]> {
-  const result = await run(
-    "git",
-    [
-      "-C",
-      repo,
-      "log",
-      "--no-merges",
-      "--no-renames",
-      "--name-status",
-      `-n${scan}`,
-      `--format=${RECORD}%H${FIELD}%P${FIELD}%cI${FIELD}%s${FIELD}%b${FIELD}`,
-    ],
-    { maxBytes: 256 * 1024 * 1024 },
-  );
-  if (result.code !== 0) throw new Error(`git log failed: ${result.stderr}`);
-  return parseLog(result.stdout);
+/** Fill in the date and message of a commit. Called only for candidates. */
+export async function readMessage(repo: string, commit: RawCommit): Promise<void> {
+  const result = await run("git", [
+    "-C",
+    repo,
+    "show",
+    "-s",
+    "--format=%cI%x00%s%x00%b",
+    commit.sha,
+  ]);
+  const [date = "", subject = "", body = ""] = result.stdout.split("\0");
+  commit.date = date.trim();
+  commit.subject = subject;
+  commit.body = body.trim();
 }
 
 async function sourceLineCount(
@@ -127,6 +141,7 @@ export async function findCandidates(
     if (sourceLines < options.minSourceLines || sourceLines > options.maxSourceLines) {
       continue;
     }
+    await readMessage(repo, commit);
     tasks.push({
       date: commit.date,
       id: commit.sha.slice(0, 10),
@@ -145,7 +160,11 @@ export async function findCandidates(
 
 /**
  * Check that the task can be graded: the tests of the target commit fail on
- * the parent tree and pass on the target tree.
+ * the parent tree, and pass once the commit's source changes are applied.
+ *
+ * The second check applies only source and test files, which is what a run
+ * can produce. A commit that also needs an ignored file, such as a lockfile
+ * change, is rejected here and does not fail every agent later.
  */
 export async function validateTask(
   repo: string,
@@ -176,15 +195,23 @@ export async function validateTask(
         targetExit: null,
       };
     }
-    const deleted = await deletedPaths(repo, task);
-    await overlayTree(repo, task.sha, deleted, sandbox.dir);
+    for (const path of task.sourceFiles) await materialize(repo, task.sha, path, sandbox.dir);
     const after = await runTests(config, task, sandbox.dir, timeoutMs);
-    const ok = !after.setupFailed && !after.timedOut && after.exit === 0;
+    if (after.setupFailed || after.timedOut) {
+      return {
+        checkedAt,
+        failToPass: false,
+        parentExit: before.exit,
+        reason: after.setupFailed ? "setup failed at target" : "timeout at target",
+        targetExit: after.exit,
+      };
+    }
+    const ok = after.exit === 0;
     return {
       checkedAt,
       failToPass: ok,
       parentExit: before.exit,
-      reason: ok ? undefined : "tests do not pass at target commit",
+      reason: ok ? undefined : "tests do not pass with the commit's source changes",
       targetExit: after.exit,
     };
   } finally {
@@ -192,16 +219,11 @@ export async function validateTask(
   }
 }
 
-async function deletedPaths(repo: string, task: Task): Promise<string[]> {
-  const result = await run("git", [
-    "-C",
-    repo,
-    "diff",
-    "--no-renames",
-    "--name-only",
-    "--diff-filter=D",
-    task.parent,
-    task.sha,
-  ]);
-  return result.stdout.split("\n").filter(Boolean);
+/** A rejection that a retry cannot change. Setup failures and timeouts are retried. */
+export function isFinal(validation: Validation): boolean {
+  return (
+    validation.failToPass ||
+    validation.reason === "tests already pass at parent" ||
+    validation.reason === "tests do not pass with the commit's source changes"
+  );
 }
