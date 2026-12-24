@@ -41,26 +41,31 @@ import type { AgentSpec, RunRecord, Task } from "./types.ts";
 const HELP = `homefield - benchmark coding agents on your own repository
 
 Usage:
-  homefield doctor                    Check that the agent programs are installed.
+  homefield doctor                    Check that the agent programs are installed. [free]
   homefield mine    [--scan 400] [--limit 20] [--max-checks n] [--revalidate] [--why]
-                                      Turn commits into graded tasks.
-  homefield tasks   [--json]          List the tasks.
+                                      Turn commits into graded tasks. [free: runs your tests]
+  homefield tasks   [--json]          List the tasks. [free]
   homefield run     --agents claude,codex [--mode spec|blind] [--tasks 5] [--trials 1]
                     [--jobs 1] [--resume]
                                       Run agents on the tasks and grade them.
+                                      [PAID: one agent session per task, agent and trial]
   homefield report  [--out report.html] [--open] [--repos a,b,c]
                     [--memo memo.md --current claude]
-                                      Write the scoreboard.
-  homefield show    <run id>          Print one run with its test output and patch.
+                                      Write the scoreboard and the memo. [free]
+  homefield show    <run id>          Print one run with its test output and patch. [free]
   homefield drift   [--window-days 7] [--mode spec]
-                                      Exit 3 when an agent regressed or changed model.
+                                      Exit 3 when an agent regressed or changed model. [free]
 
 Team:
   homefield nightly  --portfolio homefield.portfolio.json
                                       Run tonight's sample in every repository, report, alert.
+                                      [PAID: it calls run]
   homefield schedule --portfolio <file> [--at 03:00] [--install]
-                                      Print or install the daily job.
-  homefield license  install <key> | status
+                                      Print or install the daily job. [free; the job is PAID]
+  homefield license  install <key> | status   [free]
+
+PAID means that the command starts agent sessions, which the agent's vendor
+bills to your subscription or API account. homefield itself charges nothing.
 
 Common flags:
   --repo <dir>      Repository to benchmark. Default: current directory.
@@ -557,6 +562,11 @@ async function main(): Promise<number> {
     log(
       `${items.length} runs to do: ${tasks.length} tasks x ${agents.length} agents x ${flagNumber(parsed, "trials", 1)} trials`,
     );
+    if (items.length > 0) {
+      log(
+        `this starts ${items.length} agent session${items.length === 1 ? "" : "s"}, billed by the agent's vendor to your account`,
+      );
+    }
     let done = 0;
     const queue = [...items];
     const worker = async () => {

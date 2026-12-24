@@ -91,15 +91,26 @@ node src/cli.ts mine --repo ../my-project
 
 ## Commands
 
-| Command            | What it does                                                   |
-| ------------------ | -------------------------------------------------------------- |
-| `homefield doctor` | Check that the agent programs are installed.                   |
-| `homefield mine`   | Find commits that can be graded and confirm each one.          |
-| `homefield tasks`  | List the confirmed tasks.                                      |
-| `homefield run`    | Run agents on the tasks and grade the results.                 |
-| `homefield report` | Print a Markdown summary and write the HTML report.            |
-| `homefield show`   | Print one run with its test output and patch.                  |
-| `homefield drift`  | Compare recent runs with earlier ones; exit 3 on a regression. |
+Only two commands start agent sessions and so cost money: `run` and `nightly`.
+Everything else works on your machine with git and your own test suite.
+
+| Command              | What it does                                                   | Calls a model?                |
+| -------------------- | -------------------------------------------------------------- | ----------------------------- |
+| `homefield doctor`   | Check that the agent programs are installed.                   | No                            |
+| `homefield mine`     | Find commits that can be graded and confirm each one.          | No. It runs your tests.       |
+| `homefield tasks`    | List the confirmed tasks.                                      | No                            |
+| `homefield run`      | Run agents on the tasks and grade the results.                 | **Yes**, one session per run. |
+| `homefield report`   | Print a Markdown summary and write the HTML report and memo.   | No                            |
+| `homefield show`     | Print one run with its test output and patch.                  | No                            |
+| `homefield drift`    | Compare recent runs with earlier ones; exit 3 on a regression. | No                            |
+| `homefield nightly`  | Run a sample in every repository of a portfolio, then report.  | **Yes**, it calls `run`.      |
+| `homefield schedule` | Print or install the daily job for `nightly`.                  | No. The job it installs does. |
+| `homefield license`  | Install or check a Team license key.                           | No                            |
+
+What a paid command costs: the number of sessions is tasks × agents × trials, and `run` prints that number before it starts.
+Each session is billed by the agent's vendor to your subscription or API account, not by `homefield`.
+In the first measurements one session of a flagship model cost about one US dollar at list price, and a hard task up to four.
+Use `--tasks`, `--trials` and `--agent-timeout` to bound it.
 
 Common flags:
 
