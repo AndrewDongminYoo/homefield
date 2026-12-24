@@ -85,7 +85,7 @@ Common flags:
   The default is `~/.local/share/homefield/<name>-<hash>`, outside the repository, so a run never makes your working tree dirty.
 - `--timeout <seconds>`: the limit for one setup or test step (default 600).
 
-`mine` flags: `--scan <n>` commits to read (default 400), `--limit <n>` tasks to keep (default 20), `--max-lines <n>` largest source change (default 400), `--revalidate` to check stored tasks again.
+`mine` flags: `--scan <n>` commits to read (default 400), `--limit <n>` tasks to keep (default 20), `--max-lines <n>` largest source change (default 400), `--max-checks <n>` commits to validate at most, `--revalidate` to check stored tasks again.
 
 `run` flags: `--agents a,b`, `--mode spec|blind` (default `spec`), `--tasks <n>` (default 5), `--trials <n>` (default 1), `--only <id,id>`, `--jobs <n>` parallel runs (default 1), `--resume` to skip runs that are already recorded, `--agent-timeout <seconds>` (default 1200), `--keep` to leave the sandboxes in place.
 

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   buildArgs,
@@ -13,6 +16,7 @@ import { fold } from "../src/sandbox.ts";
 import { parseArgs } from "../src/args.ts";
 import { buildPrompt, makeClassifier } from "../src/classify.ts";
 import {
+  detect,
   DEFAULT_IGNORE,
   DEFAULT_TEST_PATTERNS,
   DEFAULT_TEST_TARGET_PATTERNS,
@@ -235,6 +239,62 @@ test("namesPath matches the repository path and not a longer sibling", () => {
     true,
   );
   assert.equal(namesPath("nothing here", "/code/merry"), false);
+});
+
+test("detect picks the runner and the test files that fit the project", () => {
+  const dir = mkdtempSync(join(tmpdir(), "homefield-detect-"));
+  const project = (files: Record<string, string>) => {
+    rmSync(dir, { force: true, recursive: true });
+    mkdirSync(dir);
+    for (const [name, body] of Object.entries(files))
+      writeFileSync(join(dir, name), body);
+    return detect(dir);
+  };
+  try {
+    const plain = project({
+      "pyproject.toml": "[project]\nname = 'x'\n",
+      "uv.lock": "",
+    });
+    assert.equal(plain?.test, "uv run --quiet python -m unittest {files}");
+    const withPytest = project({
+      "pyproject.toml": "[dependency-groups]\ndev = ['pytest>=8']\n",
+      "uv.lock": "",
+    });
+    assert.equal(withPytest?.test, "uv run --quiet pytest -q -x {files}");
+    const noUv = project({
+      "pyproject.toml": "[project]\n",
+      "requirements-dev.txt": "pytest\n",
+    });
+    assert.equal(noUv?.test, "python3 -m pytest -q -x {files}");
+    assert.equal(
+      project({ "setup.py": "" })?.test,
+      "python3 -m unittest {files}",
+    );
+
+    const dart = project({ "pubspec.yaml": "name: x\n" });
+    assert.deepEqual(dart?.targets, [String.raw`_test\.dart$`]);
+
+    const built = project({
+      "package.json": JSON.stringify({
+        scripts: {
+          build: "tsc",
+          "test:unit": "pnpm build && node --test test/*.mjs",
+        },
+      }),
+      "pnpm-lock.yaml": "",
+    });
+    assert.equal(built?.test, "pnpm run build && node --test {files}");
+    const direct = project({
+      "package.json": JSON.stringify({
+        scripts: { build: "next build", test: "node --test test/*.ts" },
+      }),
+      "pnpm-lock.yaml": "",
+    });
+    assert.equal(direct?.test, "node --test {files}");
+    assert.equal(project({ "README.md": "" }), null);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
 });
 
 test("parseArgs handles the three flag forms", () => {

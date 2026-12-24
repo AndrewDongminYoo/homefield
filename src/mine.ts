@@ -1,5 +1,5 @@
 import { buildPrompt, makeClassifier } from "./classify.ts";
-import { run } from "./proc.ts";
+import { run, tail } from "./proc.ts";
 import {
   createSandbox,
   materialize,
@@ -268,6 +268,7 @@ export async function validateTask(
     const ok = after.exit === 0;
     return {
       checkedAt,
+      detail: ok ? undefined : tail(after.output, 12),
       failToPass: ok,
       parentExit: before.exit,
       reason: ok

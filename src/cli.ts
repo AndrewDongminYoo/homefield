@@ -42,7 +42,7 @@ const HELP = `homefield - benchmark coding agents on your own repository
 
 Usage:
   homefield doctor                    Check that the agent programs are installed.
-  homefield mine    [--scan 400] [--limit 20] [--revalidate]
+  homefield mine    [--scan 400] [--limit 20] [--max-checks n] [--revalidate] [--why]
                                       Turn commits into graded tasks.
   homefield tasks   [--json]          List the tasks.
   homefield run     --agents claude,codex [--mode spec|blind] [--tasks 5] [--trials 1]
@@ -329,6 +329,7 @@ async function main(): Promise<number> {
     "rotate",
     "next-trial",
     "install",
+    "why",
   ]);
   if (
     !command ||
@@ -437,6 +438,12 @@ async function main(): Promise<number> {
     const limit = flagNumber(parsed, "limit", 20);
     const known = new Map(store.loadTasks().map((t) => [t.id, t]));
     const accepted: Task[] = [];
+    const maxChecks = flagNumber(
+      parsed,
+      "max-checks",
+      Number.POSITIVE_INFINITY,
+    );
+    let checks = 0;
     for (const candidate of candidates) {
       if (accepted.length >= limit) break;
       const previous = known.get(candidate.id);
@@ -449,6 +456,9 @@ async function main(): Promise<number> {
         if (previous.validation.failToPass) accepted.push(previous);
         continue;
       }
+      // A cap on the work: validation runs the test suite twice per commit.
+      if (checks >= maxChecks) break;
+      checks += 1;
       const validation = await validateTask(repo, config, candidate, timeoutMs);
       candidate.validation = validation;
       known.set(candidate.id, candidate);
@@ -456,6 +466,9 @@ async function main(): Promise<number> {
       log(
         `  ${mark} ${candidate.id} ${candidate.subject.slice(0, 70)}${validation.reason ? ` [${validation.reason}]` : ""}`,
       );
+      if (parsed.flags.has("why") && validation.detail) {
+        log(validation.detail.replace(/^/gm, "         "));
+      }
       if (validation.failToPass) accepted.push(candidate);
       store.saveTasks([...known.values()]);
     }

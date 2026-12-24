@@ -32,6 +32,11 @@ export const DEFAULT_IGNORE = [
 interface Detected {
   ecosystem: string;
   setup: string | null;
+  /**
+   * Which test files this ecosystem's runner can take. A repository can hold
+   * tests in a second language, and those must not go to this runner.
+   */
+  targets?: string[];
   test: string;
 }
 
@@ -47,29 +52,55 @@ function readJson(path: string): Record<string, unknown> | null {
 export function detect(repo: string): Detected | null {
   const has = (name: string) => existsSync(join(repo, name));
   if (has("pyproject.toml") || has("setup.py")) {
+    // pytest only where the project names it. A project without it uses the
+    // standard library runner, which also takes file paths.
+    const manifests = [
+      "pyproject.toml",
+      "setup.py",
+      "setup.cfg",
+      "requirements.txt",
+      "requirements-dev.txt",
+    ]
+      .filter(has)
+      .map((name) => readFileSync(join(repo, name), "utf8"))
+      .join("\n");
+    const runner = /\bpytest\b/.test(manifests)
+      ? "pytest -q -x"
+      : "python -m unittest";
+    const targets = [String.raw`^test_.*\.py$`, String.raw`_test\.py$`];
     if (has("uv.lock")) {
       return {
         ecosystem: "python-uv",
         setup: "uv sync --quiet",
-        test: "uv run --quiet pytest -q -x {files}",
+        targets,
+        test: `uv run --quiet ${runner} {files}`,
       };
     }
     return {
       ecosystem: "python",
       setup: null,
-      test: "python -m pytest -q -x {files}",
+      targets,
+      // `python` is missing on many machines; `python3` is the common name.
+      test: `python3 -m ${runner.replace(/^python -m /, "")} {files}`,
     };
   }
   if (has("pubspec.yaml")) {
     const pubspec = readFileSync(join(repo, "pubspec.yaml"), "utf8");
     const flutter = /^\s+sdk:\s*flutter\s*$/m.test(pubspec);
+    const targets = [String.raw`_test\.dart$`];
     return flutter
       ? {
           ecosystem: "flutter",
           setup: "flutter pub get",
+          targets,
           test: "flutter test {files}",
         }
-      : { ecosystem: "dart", setup: "dart pub get", test: "dart test {files}" };
+      : {
+          ecosystem: "dart",
+          setup: "dart pub get",
+          targets,
+          test: "dart test {files}",
+        };
   }
   if (has("package.json")) {
     const pkg = readJson(join(repo, "package.json")) ?? {};
@@ -93,20 +124,50 @@ export function detect(repo: string): Detected | null {
             ? "yarn install --immutable"
             : "npm ci --silent";
     const exec = pm === "npm" ? "npx" : pm === "bun" ? "bunx" : `${pm} exec`;
+    const targets = [String.raw`\.(test|spec)\.[cm]?[jt]sx?$`];
     if ("vitest" in deps) {
       return {
         ecosystem: `node-${pm}`,
         setup,
+        targets,
         test: `${exec} vitest run {files}`,
       };
     }
     if ("jest" in deps) {
-      return { ecosystem: `node-${pm}`, setup, test: `${exec} jest {files}` };
+      return {
+        ecosystem: `node-${pm}`,
+        setup,
+        targets,
+        test: `${exec} jest {files}`,
+      };
     }
     if (pm === "bun") {
-      return { ecosystem: "node-bun", setup, test: "bun test {files}" };
+      return {
+        ecosystem: "node-bun",
+        setup,
+        targets,
+        test: "bun test {files}",
+      };
     }
-    return { ecosystem: `node-${pm}`, setup, test: "node --test {files}" };
+    // Some projects test the compiled output: their test scripts start with
+    // a build. Then the build must run before the tests here too.
+    const scripts = (pkg["scripts"] ?? {}) as Record<string, string>;
+    const buildFirst =
+      typeof scripts["build"] === "string" &&
+      Object.entries(scripts).some(
+        ([name, body]) =>
+          /^(pre)?test/.test(name) &&
+          /\b(pnpm|yarn|bun|npm)( run)? build\s*&&/.test(body),
+      );
+    const run = pm === "npm" ? "npm run" : `${pm} run`;
+    return {
+      ecosystem: `node-${pm}`,
+      setup,
+      targets,
+      test: buildFirst
+        ? `${run} build && node --test {files}`
+        : "node --test {files}",
+    };
   }
   if (has("Cargo.toml")) {
     return { ecosystem: "rust", setup: null, test: "cargo test --quiet" };
@@ -140,6 +201,7 @@ export function loadConfig(repo: string): RepoConfig & { ecosystem: string } {
       (file["testPatterns"] as string[] | undefined) ?? DEFAULT_TEST_PATTERNS,
     testTargetPatterns:
       (file["testTargetPatterns"] as string[] | undefined) ??
+      detected?.targets ??
       DEFAULT_TEST_TARGET_PATTERNS,
   };
 }

@@ -29,6 +29,8 @@ export interface Task {
 
 export interface Validation {
   checkedAt: string;
+  /** The end of the test output behind a rejection, for the `--why` listing. */
+  detail?: string;
   /** True when the tests fail at the parent commit and pass at the target commit. */
   failToPass: boolean;
   parentExit: number | null;
