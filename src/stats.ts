@@ -48,29 +48,54 @@ function logChoose(n: number, k: number): number {
 }
 
 /**
- * Two-sided Fisher exact test for the table [[a, b], [c, d]].
- * Sums the probability of every table that is no more likely than the observed one.
+ * Two-sided exact test of several tables [[a, b], [c, d]] that share one
+ * question, one table per stratum. Each table keeps its own margins, so a
+ * stratum with a high rate and one with a low rate are never added together.
+ * `observed` is the sum of the `a` cells and `expected` is its mean when the
+ * rows do not differ. The p-value sums the probability of every sum that is
+ * no more likely than the observed one. With one table this is the Fisher
+ * exact test; with one run in each row of every table it is the exact
+ * McNemar test.
  */
-export function fisherExact(
-  a: number,
-  b: number,
-  c: number,
-  d: number,
-): number {
-  const row1 = a + b;
-  const row2 = c + d;
-  const col1 = a + c;
-  const n = row1 + row2;
-  if (n === 0) return 1;
-  const logP = (x: number) =>
-    logChoose(row1, x) + logChoose(row2, col1 - x) - logChoose(n, col1);
-  const observed = logP(a);
-  let p = 0;
-  for (let x = Math.max(0, col1 - row2); x <= Math.min(row1, col1); x += 1) {
-    const candidate = logP(x);
-    if (candidate <= observed + 1e-9) p += Math.exp(candidate);
+export function stratifiedExact(
+  tables: readonly (readonly [number, number, number, number])[],
+): { expected: number; observed: number; p: number } {
+  // The distribution of the sum of the `a` cells, from its lowest value up.
+  let sum = [1];
+  let lowest = 0;
+  let observed = 0;
+  let expected = 0;
+  for (const [a, b, c, d] of tables) {
+    const row1 = a + b;
+    const row2 = c + d;
+    const col1 = a + c;
+    const n = row1 + row2;
+    if (n === 0) continue;
+    const from = Math.max(0, col1 - row2);
+    const to = Math.min(row1, col1);
+    const cell: number[] = [];
+    for (let x = from; x <= to; x += 1) {
+      cell.push(
+        Math.exp(
+          logChoose(row1, x) + logChoose(row2, col1 - x) - logChoose(n, col1),
+        ),
+      );
+    }
+    const next = new Array<number>(sum.length + cell.length - 1).fill(0);
+    for (let i = 0; i < sum.length; i += 1) {
+      for (let j = 0; j < cell.length; j += 1) {
+        next[i + j] = next[i + j]! + sum[i]! * cell[j]!;
+      }
+    }
+    sum = next;
+    lowest += from;
+    observed += a;
+    expected += (row1 * col1) / n;
   }
-  return Math.min(1, p);
+  const limit = (sum[observed - lowest] ?? 0) * (1 + 1e-7);
+  let p = 0;
+  for (const probability of sum) if (probability <= limit) p += probability;
+  return { expected, observed, p: Math.min(1, p) };
 }
 
 /**
@@ -292,8 +317,10 @@ export interface DriftOptions {
 
 /**
  * Compare the last `windowDays` with the `baselineDays` before them, per agent.
- * Only tasks that were run in both periods count, so a different mix of tasks
- * cannot look like a change in the agent. Pass runs of one mode only.
+ * Only tasks that were run in both periods count, and the two periods are
+ * compared task by task, so neither a different mix of tasks nor a different
+ * number of runs per task can look like a change in the agent. Pass runs of
+ * one mode only.
  *
  * The baseline has an end: after a model switch, the old model leaves the
  * baseline and the verdict returns to stable.
@@ -332,12 +359,25 @@ export function drift(
     const modelsRemoved = [...baseModels]
       .filter((m) => !recentModels.has(m))
       .sort();
-    const p = fisherExact(r.passes, r.n - r.passes, b.passes, b.n - b.passes);
+    const baselineByTask = Map.groupBy(baseline, (x) => x.task);
+    const tables = [...Map.groupBy(recent, (x) => x.task)].map(
+      ([task, rs]): [number, number, number, number] => {
+        const now = count(rs);
+        const then = count(baselineByTask.get(task) ?? []);
+        return [
+          now.passes,
+          now.n - now.passes,
+          then.passes,
+          then.n - then.passes,
+        ];
+      },
+    );
+    const { expected, observed, p } = stratifiedExact(tables);
     let verdict: Drift["verdict"] = "stable";
     if (r.n < options.minRuns || b.n < options.minRuns) {
       verdict = "insufficient-data";
     } else if (p < options.alpha) {
-      verdict = r.passes / r.n < b.passes / b.n ? "regressed" : "improved";
+      verdict = observed < expected ? "regressed" : "improved";
     } else if (modelsAdded.length > 0 || modelsRemoved.length > 0) {
       verdict = "model-changed";
     }

@@ -412,7 +412,7 @@ function driftTable(rows: readonly Drift[], windowDays: number): string {
   return `
   <div class="scroll">
   <table class="drift">
-    <thead><tr><th scope="col">Agent</th><th scope="col">Verdict</th><th scope="col" class="num">Before</th><th scope="col" class="num">Last ${windowDays} days</th><th scope="col" class="num">Fisher exact</th><th scope="col">Reported models</th></tr></thead>
+    <thead><tr><th scope="col">Agent</th><th scope="col">Verdict</th><th scope="col" class="num">Before</th><th scope="col" class="num">Last ${windowDays} days</th><th scope="col" class="num">Exact test, by task</th><th scope="col">Reported models</th></tr></thead>
     <tbody>${body}</tbody>
   </table>
   </div>`;

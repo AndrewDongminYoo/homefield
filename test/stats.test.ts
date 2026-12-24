@@ -3,10 +3,10 @@ import { test } from "node:test";
 import {
   drift,
   estimateCost,
-  fisherExact,
   mcnemarExact,
   median,
   pairwise,
+  stratifiedExact,
   summarize,
   wilson,
 } from "../src/stats.ts";
@@ -41,13 +41,6 @@ test("wilson interval matches the reference value for 8 of 10", () => {
   assert.ok(Math.abs(lo - 0.49) < 0.005, `lo=${lo}`);
   assert.ok(Math.abs(hi - 0.9433) < 0.005, `hi=${hi}`);
   assert.deepEqual(wilson(0, 0), [0, 1]);
-});
-
-test("fisher exact matches the tea-tasting table", () => {
-  // [[3, 1], [1, 3]] has a two-sided p of 34/70.
-  assert.ok(Math.abs(fisherExact(3, 1, 1, 3) - 34 / 70) < 1e-9);
-  assert.equal(fisherExact(5, 5, 5, 5), 1);
-  assert.ok(fisherExact(10, 0, 0, 10) < 0.0001);
 });
 
 test("mcnemar exact is a two-sided sign test on discordant pairs", () => {
@@ -132,6 +125,56 @@ test("drift compares shared tasks inside a bounded baseline", () => {
   assert.equal(row?.verdict, "stable");
   assert.deepEqual(row?.recent, { n: 6, passes: 6 });
   assert.deepEqual(row?.modelsRemoved, []);
+});
+
+test("stratified exact test is the fisher exact test for one table", () => {
+  // The tea-tasting table [[3, 1], [1, 3]] has a two-sided p of 34/70.
+  assert.ok(Math.abs(stratifiedExact([[3, 1, 1, 3]]).p - 34 / 70) < 1e-9);
+  assert.equal(stratifiedExact([[5, 5, 5, 5]]).p, 1);
+  assert.ok(stratifiedExact([[10, 0, 0, 10]]).p < 0.0001);
+  assert.equal(stratifiedExact([]).p, 1);
+  // Two tables that each say nothing: every run in a table has one outcome.
+  const flat = stratifiedExact([
+    [1, 0, 10, 0],
+    [0, 15, 0, 10],
+  ]);
+  assert.equal(flat.p, 1);
+  assert.equal(flat.observed, flat.expected);
+  // One run per period: the test becomes a sign test on the tasks that changed.
+  const flips = stratifiedExact(
+    Array.from({ length: 5 }, (): [number, number, number, number] => [
+      0, 1, 1, 0,
+    ]),
+  );
+  assert.ok(Math.abs(flips.p - 2 / 32) < 1e-12);
+  assert.ok(flips.observed < flips.expected);
+});
+
+test("drift does not read an uneven number of runs per task as a change", () => {
+  const old = "2026-12-05T10:00:00.000Z";
+  const recent = "2026-12-23T10:00:00.000Z";
+  const runs: RunRecord[] = [];
+  // The agent did not change: `easy` always passes and `hard` always fails.
+  for (let i = 0; i < 10; i += 1) {
+    runs.push(record("same", "easy", "pass", old));
+    runs.push(record("same", "hard", "fail", old));
+  }
+  // Recently, `hard` was rerun by hand many times.
+  runs.push(record("same", "easy", "pass", recent));
+  for (let i = 0; i < 15; i += 1) {
+    runs.push(record("same", "hard", "fail", recent));
+  }
+  const [row] = drift(runs, {
+    alpha: 0.05,
+    baselineDays: 28,
+    minRuns: 5,
+    now: new Date("2026-12-24T12:00:00.000Z"),
+    windowDays: 7,
+  });
+  assert.deepEqual(row?.recent, { n: 16, passes: 1 });
+  assert.deepEqual(row?.baseline, { n: 20, passes: 10 });
+  assert.equal(row?.p, 1);
+  assert.equal(row?.verdict, "stable");
 });
 
 test("pairwise counts only shared tasks", () => {
