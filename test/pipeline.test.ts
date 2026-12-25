@@ -72,6 +72,11 @@ before(() => {
   );
   // A shared helper that the second commit does not change.
   writeFileSync(join(repo, "test", "helper.mjs"), "export const six = 6;\n");
+  // A test file next to the source, outside the test directory.
+  writeFileSync(
+    join(repo, "unit.test.mjs"),
+    'import { test } from "node:test";\ntest("unit", () => {});\n',
+  );
   git("add", "-A");
   git("commit", "-q", "-m", "feat: add");
 
@@ -292,6 +297,80 @@ test("a change that kills its own test run is a failure, not a missing verdict",
     { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
   );
   assert.equal(record.outcome, "fail", record.testTail);
+});
+
+const MUL = "printf '\\nexport function mul(a, b) { return a * b; }\\n'";
+
+async function gradeAgent(name: string, script: string) {
+  return execute(
+    { agent: shellAgent(name, script), task, trial: 1 },
+    loadConfig(repo),
+    new Store(data),
+    { agentTimeoutMs: 30_000, repo, testTimeoutMs: 60_000 },
+  );
+}
+
+test("a repository that the agent creates inside the checkout does not end the grading", async () => {
+  // Scaffolding tools run `git init` in a new directory. Without a commit,
+  // `git add` stops on that directory.
+  const empty = await gradeAgent(
+    "nested-empty",
+    `${MUL} >> calc.mjs; git init -q scratch`,
+  );
+  assert.equal(empty.outcome, "pass", empty.testTail);
+
+  // With a commit, the directory would be recorded as a link to a commit and
+  // its files would never reach the grading directory.
+  const committed = await gradeAgent(
+    "nested-commit",
+    `mkdir lib && cd lib && git init -q && ${MUL} > mul.mjs && git add -A && git -c user.name=a -c user.email=a@b.c commit -q -m lib && cd .. && printf '\\nexport { mul } from "./lib/mul.mjs";\\n' >> calc.mjs`,
+  );
+  assert.equal(committed.outcome, "pass", committed.testTail);
+  assert.equal(committed.diff.files, 2);
+});
+
+test("a directory that the agent puts where a test file was does not end the grading", async () => {
+  const record = await gradeAgent(
+    "test-path-dir",
+    `${MUL} >> calc.mjs; rm unit.test.mjs; mkdir unit.test.mjs; echo x > unit.test.mjs/x.js`,
+  );
+  assert.equal(record.outcome, "pass", record.testTail);
+});
+
+test("a change that the harness cannot record is a failure, not a missing verdict", async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip("root can read a file without permissions");
+    return;
+  }
+  // `git add` cannot read the file, so the tree after the agent has no record.
+  const record = await gradeAgent(
+    "unreadable",
+    `${MUL} >> calc.mjs; echo x > locked.txt; chmod 000 locked.txt`,
+  );
+  assert.equal(record.outcome, "fail", record.testTail);
+  assert.match(record.testTail, /git add/);
+});
+
+test("the ignore file of the user's account does not hide the agent's files", async () => {
+  // git reads $XDG_CONFIG_HOME/git/ignore also when the global configuration
+  // file is switched off.
+  const account = mkdtempSync(join(tmpdir(), "homefield-account-"));
+  const previous = process.env["XDG_CONFIG_HOME"];
+  try {
+    mkdirSync(join(account, "git"));
+    writeFileSync(join(account, "git", "ignore"), "*.local.mjs\n");
+    process.env["XDG_CONFIG_HOME"] = account;
+    const record = await gradeAgent(
+      "ignored-name",
+      `${MUL} > mul.local.mjs; printf '\\nexport { mul } from "./mul.local.mjs";\\n' >> calc.mjs`,
+    );
+    assert.equal(record.outcome, "pass", record.testTail);
+    assert.equal(record.diff.files, 2);
+  } finally {
+    if (previous === undefined) delete process.env["XDG_CONFIG_HOME"];
+    else process.env["XDG_CONFIG_HOME"] = previous;
+    rmSync(account, { force: true, recursive: true });
+  }
 });
 
 test("a tracked file that an ignore rule matches reaches the grading directory", async () => {

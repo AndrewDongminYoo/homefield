@@ -18,6 +18,7 @@ import {
   sandboxEnv,
   testCommand,
 } from "./sandbox.ts";
+import type { AgentChange } from "./sandbox.ts";
 import type { Store } from "./store.ts";
 import type {
   AgentSpec,
@@ -129,6 +130,8 @@ export async function execute(
         env,
         timeoutMs: options.testTimeoutMs,
       });
+      // A setup that an interrupt stopped is not a setup that failed.
+      if (isShuttingDown()) throw new Interrupted();
       if (setup.code !== 0) {
         return finish(
           "setup-error",
@@ -171,8 +174,52 @@ export async function execute(
       transcript: store.saveTranscript(runId, agentRun.stdout, agentRun.stderr),
       usage,
     };
-    const after = await recordTree(sandbox);
-    const change = await compareTrees(sandbox, before, after);
+    // Do setup and the tests complete on the tree the agent started from?
+    // If they do, the harness works, and what went wrong came from the change.
+    const harnessWorks = async (): Promise<boolean> => {
+      const control = await createGradingDir(
+        sandbox,
+        before,
+        before,
+        [],
+        makeClassifier(config),
+      );
+      cleanup.push(control.dispose);
+      await overlayTests(options.repo, task.sha, task.testFiles, control.dir);
+      const baseline = await runTests(
+        config,
+        task,
+        control.dir,
+        options.testTimeoutMs,
+      );
+      if (isShuttingDown()) throw new Interrupted();
+      return (
+        !baseline.setupFailed && !baseline.timedOut && baseline.exit !== null
+      );
+    };
+    // From here on the checkout is what the agent left. When the harness
+    // cannot record or grade it, the same rule holds as for a test run that
+    // the change ended: a change must not be able to leave the rates.
+    const notGradable = async (error: unknown): Promise<RunRecord> => {
+      if (error instanceof Interrupted || isShuttingDown()) {
+        throw new Interrupted();
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      return finish(
+        (await harnessWorks()) ? "fail" : "grade-error",
+        null,
+        `The change could not be recorded or graded: ${message}`,
+      );
+    };
+
+    let after: string;
+    let change: AgentChange;
+    try {
+      after = await recordTree(sandbox);
+      change = await compareTrees(sandbox, before, after);
+    } catch (error) {
+      return await notGradable(error);
+    }
     partial = {
       ...partial,
       agentMs: agentRun.ms,
@@ -198,17 +245,22 @@ export async function execute(
     // exited with an error may have finished the work. Grading uses a new
     // directory: the starting tree, the agent's changes outside the test
     // side, and the original tests.
-    const grading = await createGradingDir(
-      sandbox,
-      before,
-      after,
-      change.paths,
-      makeClassifier(config),
-      task.testFiles.map((f) => f.path),
-      change.removed,
-    );
-    cleanup.push(grading.dispose);
-    await overlayTests(options.repo, task.sha, task.testFiles, grading.dir);
+    let grading: Awaited<ReturnType<typeof createGradingDir>>;
+    try {
+      grading = await createGradingDir(
+        sandbox,
+        before,
+        after,
+        change.paths,
+        makeClassifier(config),
+        task.testFiles.map((f) => f.path),
+        change.removed,
+      );
+      cleanup.push(grading.dispose);
+      await overlayTests(options.repo, task.sha, task.testFiles, grading.dir);
+    } catch (error) {
+      return await notGradable(error);
+    }
     const tests = await runTests(
       config,
       task,
@@ -225,26 +277,8 @@ export async function execute(
       // tree. If they complete there, the change broke setup, made the tests
       // hang or killed them, and that is a failure of the change. A change
       // must not be able to leave the rates by ending its own test run.
-      const control = await createGradingDir(
-        sandbox,
-        before,
-        before,
-        [],
-        makeClassifier(config),
-      );
-      cleanup.push(control.dispose);
-      await overlayTests(options.repo, task.sha, task.testFiles, control.dir);
-      const baseline = await runTests(
-        config,
-        task,
-        control.dir,
-        options.testTimeoutMs,
-      );
-      if (isShuttingDown()) throw new Interrupted();
-      const harnessWorks =
-        !baseline.setupFailed && !baseline.timedOut && baseline.exit !== null;
       return finish(
-        harnessWorks ? "fail" : "grade-error",
+        (await harnessWorks()) ? "fail" : "grade-error",
         tests.exit,
         tests.output,
       );

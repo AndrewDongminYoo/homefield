@@ -2,6 +2,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -88,8 +89,23 @@ function trustedEnv(): NodeJS.ProcessEnv {
     GIT_CONFIG_NOSYSTEM: "1",
     // A replace ref would make git answer for one object with another.
     GIT_NO_REPLACE_OBJECTS: "1",
+    // The attributes file of the machine, like its configuration.
+    GIT_ATTR_NOSYSTEM: "1",
   };
 }
+
+/**
+ * git reads `git/ignore` and `git/attributes` below the account's
+ * configuration directory also when the global configuration file is off.
+ * An ignore pattern there would keep a file that the agent wrote out of the
+ * recorded tree, so the verdict would depend on the machine.
+ */
+const NO_ACCOUNT_FILES = [
+  "-c",
+  "core.excludesFile=/dev/null",
+  "-c",
+  "core.attributesFile=/dev/null",
+];
 
 export interface Sandbox {
   /** The checkout that the agent works in. */
@@ -186,6 +202,7 @@ const NO_PROGRAMS = [
   "diff.external=",
   "-c",
   "core.pager=cat",
+  ...NO_ACCOUNT_FILES,
 ];
 
 /** Run git on the harness-owned git directory with the agent checkout as work tree. */
@@ -238,6 +255,7 @@ async function extractTree(
     // that was created on a file system without links.
     "-c",
     "core.symlinks=true",
+    ...NO_ACCOUNT_FILES,
   ];
   try {
     await must(
@@ -333,10 +351,68 @@ export async function recordTree(sandbox: Sandbox): Promise<string> {
     "git fsck",
     trustedGit(sandbox, ["fsck", "--no-dangling", "--no-progress"]),
   );
-  await must("git add", trustedGit(sandbox, ["add", "-A"]));
+  let add = await trustedGit(sandbox, ["add", "-A"]);
+  // A directory with its own `.git` is a repository to git: without a commit
+  // it stops `git add`, and with one it is recorded as a link to that commit,
+  // so its files would not be in the tree. Scaffolding tools create such
+  // directories. Their files are the agent's work like any other file.
+  const links = add.code === 0 ? await embeddedLinks(sandbox) : [];
+  if (add.code !== 0 || links.length > 0) {
+    for (const path of embeddedGitEntries(sandbox.dir)) {
+      rmSync(path, { force: true, recursive: true });
+    }
+    if (links.length > 0) {
+      await must(
+        "git rm --cached",
+        trustedGit(sandbox, ["rm", "--cached", "-q", "--", ...links]),
+      );
+    }
+    add = await trustedGit(sandbox, ["add", "-A"]);
+  }
+  await must("git add", Promise.resolve(add));
   return (
     await must("git write-tree", trustedGit(sandbox, ["write-tree"]))
   ).trim();
+}
+
+/** The paths that the index holds as a link to a commit of another repository. */
+async function embeddedLinks(sandbox: Sandbox): Promise<string[]> {
+  const listing = await must(
+    "git ls-files",
+    trustedGit(sandbox, ["ls-files", "-s", "-z"]),
+  );
+  return listing
+    .split("\0")
+    .filter((entry) => entry.startsWith("160000 "))
+    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
+}
+
+/**
+ * Every `.git` entry below the top of `dir`. The one at the top belongs to
+ * the repository that the harness gave the agent, and git leaves it out by
+ * itself. Links are not followed.
+ */
+function embeddedGitEntries(dir: string): string[] {
+  const found: string[] = [];
+  const pending = [dir];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const path = join(current, entry.name);
+      if (entry.name === ".git") {
+        if (current !== dir) found.push(path);
+      } else if (entry.isDirectory()) {
+        pending.push(path);
+      }
+    }
+  }
+  return found;
 }
 
 /**
@@ -558,9 +634,15 @@ export async function createGradingDir(
       )
         continue;
       // A file or link placed at a test path, or where a test directory
-      // belongs, would capture the tests that are written afterwards.
+      // belongs, would capture the tests that are written afterwards. A path
+      // below a test file has no place either: the file is put back there.
       if (
-        protectedPaths.some((t) => t === folded || t.startsWith(`${folded}/`))
+        protectedPaths.some(
+          (t) =>
+            t === folded ||
+            t.startsWith(`${folded}/`) ||
+            folded.startsWith(`${t}/`),
+        )
       )
         continue;
       await materialize(gitArgs, after, path, dir, { insideLinksOnly: true });
