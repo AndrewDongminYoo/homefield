@@ -150,3 +150,23 @@ Count what the hypothesis file asks for:
   A dead post is not shown to other readers.
   The cause is not known.
 - Next: the owner asks the Hacker News moderators at <hn@ycombinator.com> to look at the post, and does not post it again before an answer.
+
+## Progress, 2026-12-25, 0.1.4
+
+- Prepared: `package.json` is at 0.1.4.
+  The tag `v0.1.4` publishes it.
+- A second audit of the repository, after 0.1.3, confirmed 10 items: 4 of medium effect and 6 of low effect.
+  0.1.4 holds the first three.
+  - A reader that closes the pipe while a batch runs, as in `homefield run 2>&1 | head`, no longer leaves agents running and sandboxes behind.
+    The exit status is then 141 and not 0.
+    The same cleanup runs after an error that nothing caught.
+  - A key in the portfolio file that is not a setting stops the command, as in `homefield.json`.
+    `agents`, `reportDir` and `webhook` are checked for their type, and a file that does not parse is named in the message.
+  - The decision memo of runs in `blind` mode says that the agent had only the commit message.
+    It said before that the agent had the failing tests.
+- Verified: each of the three new tests failed on the code of 0.1.3 and passes now.
+  `pnpm check` passes 81 tests and `trunk check --all --no-fix` reports no issues.
+- Verified from a clean install of the packed tarball, against `homefield@0.1.3` from the registry:
+  with `| head -1` on a batch of one quick and one slow agent, 0.1.3 ended with status 0, the slow agent still ran and two directories stayed in the temporary directory; 0.1.4 ended with status 141, the agent was stopped and nothing stayed.
+  A portfolio file with the key `webhok` printed a schedule in 0.1.3 and is refused in 0.1.4.
+- Not done, from the same audit: an agent can leave the rates through a harness error in its own checkout (the one item of medium effect that is left), and the six items of low effect.
