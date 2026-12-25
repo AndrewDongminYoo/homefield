@@ -399,6 +399,15 @@ test("the memo recommends a switch only when the paired test supports it", () =>
     renderMemo({ ...base, runs: [make("solo", "t1", true)] }),
     /not enough runs/,
   );
+
+  // The memo describes the mode of its runs, not always the one with tests.
+  assert.match(quiet, /had the failing tests of the original commit/);
+  const blind = renderMemo(
+    { ...base, runs: close.map((run) => ({ ...run, mode: "blind" as const })) },
+    "old",
+  );
+  assert.doesNotMatch(blind, /had the failing tests/);
+  assert.match(blind, /only the commit message/);
 });
 
 test("scrubPaths hides the home directory and the sandbox directory", () => {

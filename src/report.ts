@@ -541,6 +541,13 @@ const MODE_NOTE: Record<Mode, string> = {
   spec: "The agent saw the tests from the original commit and had to make them pass without editing them. The request is unambiguous, so this is the fairer comparison.",
 };
 
+/** What the agent was given, as the decision memo says it. */
+const MEMO_MODE: Record<Mode, string> = {
+  blind:
+    "In every run the agent had only the commit message, and the tests of the original commit stayed hidden until grading.",
+  spec: "In every run the agent had the failing tests of the original commit and had to make them pass.",
+};
+
 export function modeOf(run: Pick<RunRecord, "mode">): Mode {
   return run.mode ?? "blind";
 }
@@ -776,7 +783,7 @@ export function renderMemo(input: ReportInput, current?: string): string {
     "",
     "## Evidence",
     "",
-    `${tasks} tasks from the git history of ${input.repoName}, ${runs.filter(isGraded).length} graded runs over ${days} day${days === 1 ? "" : "s"}. In every run the agent had the failing tests of the original commit and had to make them pass.`,
+    `${tasks} tasks from the git history of ${input.repoName}, ${runs.filter(isGraded).length} graded runs over ${days} day${days === 1 ? "" : "s"}. ${MEMO_MODE[mode]}`,
     "",
     "| Agent | Solved | 95% interval | Median time | Cost per solved task | Time in the model |",
     "| --- | --- | --- | --- | --- | --- |",
