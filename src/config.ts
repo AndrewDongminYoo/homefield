@@ -193,6 +193,19 @@ const PARSERS: readonly AgentSpec["parser"][] = [
   "text",
 ];
 
+const SETTINGS: readonly string[] = [
+  "agents",
+  "ignore",
+  "prices",
+  "setup",
+  "test",
+  "testPatterns",
+  "testTargetPatterns",
+];
+
+/** `$schema` is the key that editors read to find a schema; it sets nothing. */
+const KEYS: readonly string[] = ["$schema", ...SETTINGS];
+
 function invalid(key: string, expected: string): Error {
   return new Error(`${CONFIG_FILE}: "${key}" must be ${expected}`);
 }
@@ -226,6 +239,18 @@ function readConfigFile(repo: string): Record<string, unknown> {
   }
   if (!isRecord(value)) {
     throw new Error(`${CONFIG_FILE}: the file must hold a JSON object`);
+  }
+  // A mistyped key, such as "tests" for "test", would leave the detected
+  // command in place and start runs that the user did not configure.
+  const unknown = Object.keys(value)
+    .filter((key) => !KEYS.includes(key))
+    .sort();
+  if (unknown.length > 0) {
+    const names = unknown.map((key) => `"${key}"`).join(", ");
+    const verb = unknown.length === 1 ? "is not a setting" : "are not settings";
+    throw new Error(
+      `${CONFIG_FILE}: ${names} ${verb}. The settings are ${SETTINGS.join(", ")}.`,
+    );
   }
   return value;
 }

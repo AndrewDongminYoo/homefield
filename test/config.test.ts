@@ -67,6 +67,20 @@ test("a homefield.json value of the wrong type names its key", () => {
   }
 });
 
+test("a homefield.json key that is not a setting is an error that names it", () => {
+  // "tests" for "test": without the check the detected command runs instead.
+  withConfig('{ "tests": "my-runner {files}" }', (dir) => {
+    assert.throws(() => loadConfig(dir), /homefield\.json: "tests" is not/);
+  });
+  withConfig('{ "test": "x", "Setup": "y", "timeout": 5 }', (dir) => {
+    assert.throws(() => loadConfig(dir), /"Setup", "timeout" are not settings/);
+  });
+  // Editors use this key to find a schema. It is not a setting.
+  withConfig('{ "$schema": "./schema.json", "test": "x {files}" }', (dir) => {
+    assert.equal(loadConfig(dir).test, "x {files}");
+  });
+});
+
 test("the documented homefield.json shapes load", () => {
   const text = JSON.stringify({
     agents: {
