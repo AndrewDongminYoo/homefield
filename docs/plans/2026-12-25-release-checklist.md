@@ -170,3 +170,29 @@ Count what the hypothesis file asks for:
   with `| head -1` on a batch of one quick and one slow agent, 0.1.3 ended with status 0, the slow agent still ran and two directories stayed in the temporary directory; 0.1.4 ended with status 141, the agent was stopped and nothing stayed.
   A portfolio file with the key `webhok` printed a schedule in 0.1.3 and is refused in 0.1.4.
 - Not done, from the same audit: an agent can leave the rates through a harness error in its own checkout (the one item of medium effect that is left), and the six items of low effect.
+
+## Progress, 2026-12-25, 0.1.5
+
+- Done: `homefield@0.1.4` is on the npm registry with provenance, published by the workflow from the tag `v0.1.4`.
+- Prepared: `package.json` is at 0.1.5.
+  The tag `v0.1.5` publishes it.
+- 0.1.5 holds the other seven items of the second audit.
+  - A change that the harness cannot record or grade is a failure when setup and the tests complete on the starting tree, and not a run without a verdict.
+    A repository that the agent creates inside the checkout is recorded as ordinary files, with or without a commit.
+    A directory that the agent puts where a test file was is left out.
+  - The ignore and attributes files of the user's account no longer reach the harness git.
+    Before, a pattern in `git/ignore` kept a matching file of the agent out of the grading.
+  - An interrupt during setup records nothing.
+  - The night message names the models when one agent both regressed and reports another model.
+  - A line of `runs.jsonl` that does not parse is left out and named; a damaged `tasks.json` is named in the error.
+  - An interrupted night writes no report and sends no message, and its exit status is 130.
+    A mining step that fails in a night is reported for that repository.
+  - The launchd test is shown as skipped on other systems, where a new test checks the cron line.
+- Added: `mine` and `run` warn when the repository uses Git LFS and the filter is not in its own configuration.
+  The checkout itself is unchanged: it still holds pointer files in that case.
+- Changed: `examples/first-run/report.html` was generated again from all 95 recorded runs.
+  It has the column "Exact test, by task" and two Antigravity runs; the figures for Codex (35 of 35) and Claude Code (33 of 35) are the same as before.
+  This replaces the entry "Not changed" in the section for 0.1.2.
+- Verified: each new test failed on the code of 0.1.4 and passes now, except the cron test, which runs on Linux only and was first run by CI.
+  `pnpm check` passes 90 tests and skips 1 on macOS, and `trunk check --all --no-fix` reports no issues.
+- Not verified: repositories with a filter driver other than Git LFS.

@@ -274,7 +274,8 @@ In CI, put the key in the `HOMEFIELD_LICENSE` environment variable.
   Subscription plans do not bill these amounts.
 - **Git LFS files can arrive as pointer files.**
   `homefield` runs git without your global configuration, and `git lfs install` puts the LFS filter there.
-  The checkout then holds the small pointer file and not the content, without an error.
+  The checkout then holds the small pointer file and not the content, and git reports no error.
+  `mine` and `run` print a warning when they see this.
   If your tests read LFS files, run `git lfs install --local` in the repository, which puts the filter in the repository's own configuration.
 
 ## Security model
