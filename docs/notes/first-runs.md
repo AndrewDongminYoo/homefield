@@ -3,6 +3,7 @@
 These are the first measurements made with `homefield`.
 They are one day of data from one machine, with one trial per task.
 The report is in `examples/first-run/report.html`.
+It was generated again on 2026-12-25 from all 95 recorded runs, so it also holds the two Antigravity runs and the nightly runs that this note describes further down.
 
 ## Setup
 
