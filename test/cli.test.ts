@@ -114,6 +114,11 @@ before(async () => {
           ),
           name: "good",
         },
+        // Writes the id of its process group where a test can read it.
+        marker: {
+          ...shellAgent(`echo $$ > '${join(home, "agent.pid")}'; sleep 30`),
+          name: "marker",
+        },
         slow: { ...shellAgent("sleep 20"), name: "slow" },
       },
       setup: null,
@@ -335,4 +340,69 @@ test("a reader that closes the pipe early does not crash the program", () => {
   assert.equal(result.status, 0);
   assert.match(result.stdout, /^homefield - benchmark coding agents/);
   assert.doesNotMatch(result.stderr, /EPIPE|Unhandled/);
+});
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test("a closed pipe during a run stops the agents and removes the sandboxes", async () => {
+  // As in `homefield run 2>&1 | head`: the reader goes away while one agent
+  // still runs, and the next progress line cannot be written.
+  const pidFile = join(home, "agent.pid");
+  const tmp = join(home, "tmp");
+  mkdirSync(tmp);
+  const before = recordedRuns().length;
+  const child = spawn(
+    process.execPath,
+    [
+      "src/cli.ts",
+      "run",
+      "--repo",
+      repo,
+      "--agents",
+      "good,marker",
+      "--tasks",
+      "1",
+      "--jobs",
+      "2",
+    ],
+    { env: { ...env(), TMPDIR: tmp }, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const closed = new Promise<number | null>((resolve) =>
+    child.on("close", resolve),
+  );
+  const deadline = Date.now() + 15_000;
+  while (!existsSync(pidFile) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(existsSync(pidFile), "the slow agent did not start");
+  child.stdout.destroy();
+  child.stderr.destroy();
+  const timer = setTimeout(() => child.kill("SIGKILL"), 20_000);
+  const code = await closed;
+  clearTimeout(timer);
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  // The kill is sent before the program leaves; the process needs a moment.
+  const gone = Date.now() + 2000;
+  while (alive(pid) && Date.now() < gone) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const stillAlive = alive(pid);
+  const left = readdirSync(tmp);
+  if (stillAlive) process.kill(-pid, "SIGKILL");
+  assert.equal(stillAlive, false, "the agent ran on after the program left");
+  assert.deepEqual(left, [], "sandboxes were left behind");
+  assert.notEqual(code, 0, "an unfinished batch must not end with status 0");
+  assert.ok(
+    recordedRuns()
+      .slice(before)
+      .every((run) => run.outcome === "pass"),
+    "the stopped run was recorded",
+  );
 });

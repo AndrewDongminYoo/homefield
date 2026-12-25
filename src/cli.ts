@@ -37,7 +37,13 @@ import { DEFAULT_MINE_OPTIONS, findCandidates, validateTask } from "./mine.ts";
 import { agentVersion, parseClaude, PRESETS, resolveAgent } from "./agents.ts";
 import { makeClassifier } from "./classify.ts";
 import { namesPath, patchStats, scrubPaths } from "./patch.ts";
-import { isShuttingDown, killAllChildren, killAllNow, run } from "./proc.ts";
+import {
+  hasLiveChildren,
+  isShuttingDown,
+  killAllChildren,
+  killAllNow,
+  run,
+} from "./proc.ts";
 import { disposeAllSandboxes, dropRepositoryVariables } from "./sandbox.ts";
 import { execute, Interrupted } from "./runner.ts";
 import { mineDecision, selectRuns, selectTasks } from "./select.ts";
@@ -381,19 +387,39 @@ const FLAGS: Record<string, readonly string[]> = {
 /**
  * A reader that closes the pipe early, as `homefield tasks | head` does, is
  * not an error. Without this, the next write ends the program with a stack
- * trace.
+ * trace. While an agent or a test still runs, the batch is not finished, and
+ * the status is the one of a program that SIGPIPE ended.
  */
 function ignoreClosedPipe(): void {
   for (const stream of [process.stdout, process.stderr]) {
     stream.on("error", (error: NodeJS.ErrnoException) => {
-      if (error.code === "EPIPE") process.exit(0);
+      if (error.code === "EPIPE") {
+        process.exit(hasLiveChildren() ? 128 + osConstants.signals.SIGPIPE : 0);
+      }
       throw error;
     });
   }
 }
 
+/** Set when `main` returned. A kept sandbox must outlive that exit. */
+let completed = false;
+
+/**
+ * Every other way out (a closed pipe, an error that nothing caught) must not
+ * leave agents running, which costs money and records nothing, or checkouts
+ * of the repository in the temporary directory.
+ */
+function installExitCleanup(): void {
+  process.on("exit", () => {
+    if (completed) return;
+    killAllNow();
+    disposeAllSandboxes();
+  });
+}
+
 async function main(): Promise<number> {
   ignoreClosedPipe();
+  installExitCleanup();
   installInterruptHandler();
   // Started from a git hook or from `git rebase --exec`, the program inherits
   // variables that name the repository of that git process. `--repo` and the
@@ -730,6 +756,7 @@ async function main(): Promise<number> {
 
 main().then(
   (code) => {
+    completed = true;
     process.exitCode = code;
   },
   (error: unknown) => {

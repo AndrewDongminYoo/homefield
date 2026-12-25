@@ -30,6 +30,10 @@ export function isShuttingDown(): boolean {
   return shuttingDown;
 }
 
+export function hasLiveChildren(): boolean {
+  return liveGroups.size > 0;
+}
+
 /** Stop every child at once. For a second interrupt, when waiting is over. */
 export function killAllNow(): void {
   shuttingDown = true;
