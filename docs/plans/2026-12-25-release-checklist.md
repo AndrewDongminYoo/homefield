@@ -140,3 +140,13 @@ Count what the hypothesis file asks for:
   The README lists this as a limit and names `git lfs install --local` as the way around it.
   A check that refuses or reports pointer files is not built.
 - Verified: `pnpm check` passes 79 tests and `trunk check --all --no-fix` reports no issues.
+
+## Progress, 2026-12-25, announcements
+
+- Done: `homefield@0.1.3` is on the npm registry with provenance, published by the workflow from the tag `v0.1.3`.
+- Done: the GeekNews post is at <https://news.hada.io/topic?id=39657>.
+- Posted on the same day, not on a weekday as planned: the Show HN post is at <https://news.ycombinator.com/item?id=51045122>.
+  The public Hacker News API returned `"dead": true` for it two minutes after the post (posted at 01:37 UTC, read at 01:39 UTC), with no title and no URL.
+  A dead post is not shown to other readers.
+  The cause is not known.
+- Next: the owner asks the Hacker News moderators at <hn@ycombinator.com> to look at the post, and does not post it again before an answer.
