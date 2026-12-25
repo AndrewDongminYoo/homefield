@@ -123,3 +123,20 @@ Count what the hypothesis file asks for:
 - Correction, 2026-12-25: the owner writes and posts both texts by hand.
   Hacker News and GeekNews both forbid generated text, and GeekNews forbids posting by an agent.
   The files in `docs/launch/` are lists of facts for that writing, not texts to paste.
+
+## Progress, 2026-12-25, 0.1.3
+
+- Prepared: `package.json` is at 0.1.3.
+  The tag `v0.1.3` publishes it.
+- 0.1.3 holds one change of behavior: a key in `homefield.json` that is not a setting stops the command with a message that names it.
+  `$schema` is allowed.
+- Decided: the defaults of `drift` stay at `--alpha 0.05` and `--min-runs 5`.
+  The README says that, with one run of each task in each period, six changed tasks reach the default and five do not.
+- Verified on a repository with `core.fsmonitor=true`: the checkout starts no file system monitor.
+  As a control, `git status` in the same repository started one.
+- Verified on two repositories with one Git LFS file each.
+  With the LFS filter in the repository's own configuration, the checkout holds the content.
+  With the filter in the global configuration only, the checkout holds the pointer file and reports no error, because the harness runs git without the global configuration.
+  The README lists this as a limit and names `git lfs install --local` as the way around it.
+  A check that refuses or reports pointer files is not built.
+- Verified: `pnpm check` passes 79 tests and `trunk check --all --no-fix` reports no issues.
