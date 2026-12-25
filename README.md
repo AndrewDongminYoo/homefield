@@ -271,6 +271,10 @@ In CI, put the key in the `HOMEFIELD_LICENSE` environment variable.
   The agent process can reach the network and the rest of your machine to the extent that its own permission system allows.
 - **Cost is the figure that the agent printed.**
   Subscription plans do not bill these amounts.
+- **Git LFS files can arrive as pointer files.**
+  `homefield` runs git without your global configuration, and `git lfs install` puts the LFS filter there.
+  The checkout then holds the small pointer file and not the content, without an error.
+  If your tests read LFS files, run `git lfs install --local` in the repository, which puts the filter in the repository's own configuration.
 
 ## Security model
 
