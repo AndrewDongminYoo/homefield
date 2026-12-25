@@ -294,22 +294,120 @@ test("schedule counts only an installed license and creates the job directory", 
   assert.equal(envOnly.code, 4);
   assert.match(envOnly.stderr, /does not inherit HOMEFIELD_LICENSE/);
   assert.match(envOnly.stderr, /homefield license install <key>/);
+});
 
-  if (process.platform !== "darwin") return;
-  // One repository needs no license. The account has no LaunchAgents yet.
-  writeFileSync(portfolio, JSON.stringify({ repos: [repo] }));
-  const fakeHome = join(home, "account");
-  mkdirSync(fakeHome);
-  const installed = await cli(
-    ["schedule", "--portfolio", portfolio, "--at", "04:15", "--install"],
-    undefined,
-    "SIGINT",
-    { HOME: fakeHome },
+const LAUNCHD = process.platform === "darwin";
+
+test(
+  "schedule --install writes the launchd job",
+  { skip: LAUNCHD ? false : "launchd is macOS only" },
+  async () => {
+    const portfolio = join(home, "portfolio.json");
+    // One repository needs no license. The account has no LaunchAgents yet.
+    writeFileSync(portfolio, JSON.stringify({ repos: [repo] }));
+    const fakeHome = join(home, "account");
+    mkdirSync(fakeHome);
+    const installed = await cli(
+      ["schedule", "--portfolio", portfolio, "--at", "04:15", "--install"],
+      undefined,
+      "SIGINT",
+      { HOME: fakeHome },
+    );
+    assert.equal(installed.code, 0, installed.stderr);
+    const plist = readFileSync(launchAgentPath(fakeHome), "utf8");
+    assert.match(plist, /<key>Hour<\/key>\s*<integer>4<\/integer>/);
+    assert.match(plist, /<string>nightly<\/string>/);
+  },
+);
+
+test(
+  "schedule prints a cron line where there is no launchd",
+  { skip: LAUNCHD ? "cron is for the other systems" : false },
+  async () => {
+    const portfolio = join(home, "portfolio.json");
+    writeFileSync(portfolio, JSON.stringify({ repos: [repo] }));
+    const printed = await cli([
+      "schedule",
+      "--portfolio",
+      portfolio,
+      "--at",
+      "04:15",
+    ]);
+    assert.equal(printed.code, 0, printed.stderr);
+    assert.match(printed.stdout, /^15 4 \* \* \* PATH='/);
+    assert.match(printed.stdout, /nightly --portfolio '.*portfolio\.json'\n$/);
+    assert.match(printed.stderr, /crontab -e/);
+  },
+);
+
+test("mine warns when Git LFS files will arrive as pointer files", async () => {
+  const lfs = mkdtempSync(join(tmpdir(), "homefield-cli-lfs-"));
+  const previous = repo;
+  try {
+    repo = lfs;
+    git("init", "-q", "-b", "main");
+    writeFileSync(
+      join(lfs, ".gitattributes"),
+      "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    writeFileSync(
+      join(lfs, "homefield.json"),
+      JSON.stringify({ setup: null, test: "node --test {files}" }),
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "chore: track binaries with lfs");
+    const warned = await cli(["mine", "--repo", lfs]);
+    assert.match(warned.stderr, /uses Git LFS/);
+    assert.match(warned.stderr, /git lfs install --local/);
+    // The filter in the repository's own configuration reaches the checkout.
+    git("config", "filter.lfs.smudge", "git-lfs smudge -- %f");
+    const quiet = await cli(["mine", "--repo", lfs]);
+    assert.doesNotMatch(quiet.stderr, /Git LFS/);
+    // A repository without LFS gets no warning.
+    const plain = await cli(["mine", "--repo", previous]);
+    assert.doesNotMatch(plain.stderr, /Git LFS/);
+  } finally {
+    repo = previous;
+    rmSync(lfs, { force: true, recursive: true });
+  }
+});
+
+test("an interrupt during setup records nothing", async () => {
+  const configFile = join(repo, "homefield.json");
+  const original = readFileSync(configFile, "utf8");
+  const before = recordedRuns().length;
+  try {
+    writeFileSync(
+      configFile,
+      JSON.stringify({ ...JSON.parse(original), setup: "sleep 20" }),
+    );
+    const result = await cli(
+      ["run", "--repo", repo, "--agents", "good", "--tasks", "1"],
+      2000,
+    );
+    assert.equal(result.code, 130);
+    assert.deepEqual(recordedRuns().slice(before), []);
+  } finally {
+    writeFileSync(configFile, original);
+  }
+});
+
+test("an interrupted night writes no report and sends no message", async () => {
+  const portfolio = join(home, "night.json");
+  const reports = join(home, "night-reports");
+  writeFileSync(
+    portfolio,
+    JSON.stringify({
+      agents: "slow",
+      reportDir: reports,
+      repos: [repo],
+      tasks: 1,
+    }),
   );
-  assert.equal(installed.code, 0, installed.stderr);
-  const plist = readFileSync(launchAgentPath(fakeHome), "utf8");
-  assert.match(plist, /<key>Hour<\/key>\s*<integer>4<\/integer>/);
-  assert.match(plist, /<string>nightly<\/string>/);
+  const result = await cli(["nightly", "--portfolio", portfolio], 2500);
+  assert.equal(result.code, 130, result.stderr);
+  assert.doesNotMatch(result.stderr, /report:/);
+  assert.equal(existsSync(reports) ? readdirSync(reports).length : 0, 0);
 });
 
 test("git variables of the calling process do not choose the repository", async () => {

@@ -244,6 +244,30 @@ test("the night message names a regression and a model change", () => {
   assert.match(text, /codex reports different models: new m2, gone m1/);
   assert.match(text, /report: \/r\.html$/);
 
+  // One agent that got worse and reports another model: the message says both.
+  const both = nightMessage(
+    [
+      {
+        drift: [
+          {
+            ...base,
+            agent: "claude",
+            modelsAdded: ["m2"],
+            modelsRemoved: ["m1"],
+            verdict: "regressed" as const,
+          },
+        ],
+        repo: "api",
+        runs: [run("claude", "fail")],
+      },
+    ],
+    "/r.html",
+  );
+  assert.match(
+    both,
+    /claude regressed: 11\/12 before, 4\/12 now \(p=0\.004\); models: new m2, gone m1/,
+  );
+
   // A usage limit is not a failed task, and a broken repository is not quiet.
   const limited = [
     {

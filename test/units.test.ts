@@ -27,6 +27,7 @@ import { parseNameStatus } from "../src/mine.ts";
 import { failureLine, renderMemo, sizeRatios, verdict } from "../src/report.ts";
 import { plan } from "../src/runner.ts";
 import { pairwise, summarize } from "../src/stats.ts";
+import { Store } from "../src/store.ts";
 import type { RunRecord, Task } from "../src/types.ts";
 
 const classifier = makeClassifier({
@@ -408,6 +409,28 @@ test("the memo recommends a switch only when the paired test supports it", () =>
   );
   assert.doesNotMatch(blind, /had the failing tests/);
   assert.match(blind, /only the commit message/);
+});
+
+test("a line of runs.jsonl that is cut off does not stop every command", () => {
+  const dir = mkdtempSync(join(tmpdir(), "homefield-store-"));
+  try {
+    const store = new Store(dir);
+    const record = (runId: string) =>
+      JSON.stringify({ outcome: "pass", runId });
+    // The last append was cut off, and one line in the middle is damaged.
+    writeFileSync(
+      join(dir, "runs.jsonl"),
+      `${record("a")}\n{"outcome": "pa\n${record("b")}\n{"outcome":`,
+    );
+    assert.deepEqual(
+      store.loadRuns().map((run) => run.runId),
+      ["a", "b"],
+    );
+    writeFileSync(join(dir, "tasks.json"), "[{");
+    assert.throws(() => store.loadTasks(), /tasks\.json: /);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
 });
 
 test("scrubPaths hides the home directory and the sandbox directory", () => {

@@ -24,6 +24,9 @@ export function defaultDataDir(repo: string): string {
   return join(base, `${basename(abs)}-${digest}`);
 }
 
+/** Damaged lines that this process already named, so that each is named once. */
+const reported = new Set<string>();
+
 export class Store {
   readonly dir: string;
   constructor(dir: string) {
@@ -44,19 +47,41 @@ export class Store {
 
   loadTasks(): Task[] {
     if (!existsSync(this.tasksPath)) return [];
-    return JSON.parse(readFileSync(this.tasksPath, "utf8")) as Task[];
+    try {
+      return JSON.parse(readFileSync(this.tasksPath, "utf8")) as Task[];
+    } catch (error) {
+      throw new Error(`${this.tasksPath}: ${(error as Error).message}`);
+    }
   }
 
   saveTasks(tasks: readonly Task[]): void {
     writeFileSync(this.tasksPath, `${JSON.stringify(tasks, null, 2)}\n`);
   }
 
+  /**
+   * The file is the only copy of the history, and it grows by one line for
+   * each run. A line that does not parse, for example an append that a full
+   * disk cut off, is left out and named once; the other runs stay usable.
+   */
   loadRuns(): RunRecord[] {
     if (!existsSync(this.runsPath)) return [];
-    return readFileSync(this.runsPath, "utf8")
-      .split("\n")
-      .filter((line) => line.trim() !== "")
-      .map((line) => JSON.parse(line) as RunRecord);
+    const runs: RunRecord[] = [];
+    const lines = readFileSync(this.runsPath, "utf8").split("\n");
+    for (const [index, line] of lines.entries()) {
+      if (line.trim() === "") continue;
+      try {
+        runs.push(JSON.parse(line) as RunRecord);
+      } catch (error) {
+        const place = `${this.runsPath}:${index + 1}`;
+        if (!reported.has(place)) {
+          reported.add(place);
+          process.stderr.write(
+            `homefield: ${place}: skipped a line that does not parse (${(error as Error).message})\n`,
+          );
+        }
+      }
+    }
+    return runs;
   }
 
   appendRun(record: RunRecord): void {

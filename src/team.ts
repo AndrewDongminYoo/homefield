@@ -221,15 +221,17 @@ export function nightMessage(
         : `${result.repo}: ${tonight || "no runs"}`,
     );
     for (const d of result.drift) {
+      const models = [
+        ...d.modelsAdded.map((m) => `new ${m}`),
+        ...d.modelsRemoved.map((m) => `gone ${m}`),
+      ].join(", ");
       if (d.verdict === "regressed") {
+        // A regression has the verdict to itself. When the agent also reports
+        // another model, that is the first thing the reader wants to know.
         lines.push(
-          `  ${d.agent} regressed: ${d.baseline.passes}/${d.baseline.n} before, ${d.recent.passes}/${d.recent.n} now (p=${d.p.toFixed(3)})`,
+          `  ${d.agent} regressed: ${d.baseline.passes}/${d.baseline.n} before, ${d.recent.passes}/${d.recent.n} now (p=${d.p.toFixed(3)})${models ? `; models: ${models}` : ""}`,
         );
       } else if (d.verdict === "model-changed") {
-        const models = [
-          ...d.modelsAdded.map((m) => `new ${m}`),
-          ...d.modelsRemoved.map((m) => `gone ${m}`),
-        ].join(", ");
         lines.push(`  ${d.agent} reports different models: ${models}`);
       }
     }

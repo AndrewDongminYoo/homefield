@@ -185,6 +185,41 @@ async function report(
   return 0;
 }
 
+/**
+ * Say so when the checkouts will hold Git LFS pointer files and not the
+ * content. The harness runs git without the account's configuration, which is
+ * where `git lfs install` puts the filter, and git reports no error for it.
+ */
+async function warnAboutLfsPointers(repo: string): Promise<void> {
+  const tracked = await run("git", [
+    "-C",
+    repo,
+    "grep",
+    "-q",
+    "-I",
+    "-e",
+    "filter=lfs",
+    "HEAD",
+    "--",
+    ":(glob)**/.gitattributes",
+  ]);
+  if (tracked.code !== 0) return;
+  const local = await run("git", [
+    "-C",
+    repo,
+    "config",
+    "--local",
+    "--get",
+    "filter.lfs.smudge",
+  ]);
+  if (local.code === 0) return;
+  log(
+    "warning     this repository uses Git LFS, and the LFS filter is not in its own configuration.\n" +
+      "            The checkouts will hold pointer files, not the content. If a test reads an LFS file,\n" +
+      "            run `git lfs install --local` in the repository first.",
+  );
+}
+
 /** Run tonight's sample in every repository, then report and alert. */
 async function nightly(portfolio: Portfolio): Promise<number> {
   const startedAt = new Date().toISOString();
@@ -199,7 +234,20 @@ async function nightly(portfolio: Portfolio): Promise<number> {
       const store = new Store(defaultDataDir(root));
       if (!store.loadTasks().some((t) => t.validation?.failToPass)) {
         log(`${basename(root)}: no tasks yet, mining`);
-        await run(process.execPath, [self, "mine", "--repo", root]);
+        const mined = await run(
+          process.execPath,
+          [self, "mine", "--repo", root],
+          {
+            env: { ...process.env, HOMEFIELD_NESTED: "1" },
+            timeoutMs: 8 * 3600_000,
+          },
+        );
+        if (isShuttingDown()) break;
+        if (mined.code !== 0) {
+          throw new Error(
+            `mining ended with status ${mined.code}: ${mined.stderr.trim().split("\n").at(-1) ?? ""}`,
+          );
+        }
       }
       loadConfig(root);
       log(
@@ -226,6 +274,7 @@ async function nightly(portfolio: Portfolio): Promise<number> {
           timeoutMs: 8 * 3600_000,
         },
       );
+      if (isShuttingDown()) break;
       const runs = store.loadRuns();
       results.push({
         drift: drift(
@@ -255,6 +304,9 @@ async function nightly(portfolio: Portfolio): Promise<number> {
       });
     }
   }
+  // A night that an interrupt cut short is not a result: no report, and no
+  // message to the team about repositories that were never measured.
+  if (isShuttingDown()) return 130;
   // Reports show test output and commit subjects of private code.
   mkdirSync(portfolio.reportDir, { mode: 0o700, recursive: true });
   const out = join(
@@ -548,6 +600,7 @@ async function main(): Promise<number> {
     log(`ecosystem   ${config.ecosystem}`);
     log(`setup       ${config.setup ?? "(none)"}`);
     log(`test        ${config.test}`);
+    await warnAboutLfsPointers(repo);
     const candidates = await findCandidates(repo, config, {
       ...DEFAULT_MINE_OPTIONS,
       maxSourceLines: flagCount(
@@ -613,6 +666,7 @@ async function main(): Promise<number> {
 
   if (command === "run") {
     const config = loadConfig(repo);
+    await warnAboutLfsPointers(repo);
     const custom = (config.agents ?? {}) as Record<string, AgentSpec>;
     const agents = (flagString(parsed, "agents") ?? "claude,codex")
       .split(",")
