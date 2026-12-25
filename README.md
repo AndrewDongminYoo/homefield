@@ -134,6 +134,10 @@ It recommends a switch only when a paired test supports one.
 
 `drift` flags: `--window-days <n>` (default 7), `--min-runs <n>` (default 5), `--alpha <p>` (default 0.05), `--json`.
 
+`drift` compares task by task, so the number of tasks that changed decides the result, not the number of runs.
+With one run of each task in each period and the default `--alpha`, five tasks that went from pass to fail are not enough (p = 0.0625); six are (p = 0.031), if no task went the other way.
+More trials for each task, or a higher `--alpha`, find a smaller change, and a higher `--alpha` also gives more false alarms.
+
 ## Agents
 
 Four agents are built in.
@@ -179,6 +183,10 @@ To override them, put `homefield.json` at the repository root:
 ```
 
 `{files}` is replaced with the test files that the task's commit added or changed.
+
+The settings are `agents`, `ignore`, `prices`, `setup`, `test`, `testPatterns` and `testTargetPatterns`.
+A file that does not parse, a value of the wrong type, or a key that is not a setting stops the command with a message that names it.
+`$schema` is allowed and sets nothing.
 
 Some agents print token counts and no cost.
 Give `homefield` your prices, in US dollars per million tokens, and the report computes the cost for those runs:
