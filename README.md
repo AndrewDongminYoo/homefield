@@ -239,6 +239,7 @@ homefield schedule --portfolio homefield.portfolio.json --at 03:00 --install
 
 - Each night takes the next tasks in rotation, so a week covers the whole task list, and every repeat of a task gets the next trial number.
 - A repository without tasks is mined first.
+- A key in the portfolio file that is not a setting, or a value of the wrong type, stops the command with a message that names it.
 - `schedule` writes a launchd job on macOS and prints a cron line elsewhere.
   It does not start the job; it prints the command that does.
 - The webhook receives a JSON body with a `text` field, which Slack and compatible services accept.

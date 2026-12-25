@@ -26,9 +26,68 @@ export function expandHome(path: string): string {
   return path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
 }
 
-export function loadPortfolio(file: string): Portfolio {
+const PORTFOLIO_SETTINGS: readonly string[] = [
+  "agents",
+  "mode",
+  "notify",
+  "reportDir",
+  "repos",
+  "tasks",
+  "webhook",
+];
+
+/** The file as an object. A file that cannot be used is an error that names it. */
+function readPortfolioFile(file: string): Record<string, unknown> {
   if (!existsSync(file)) throw new Error(`Portfolio file not found: ${file}`);
-  const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new Error(`${file}: ${(error as Error).message}`);
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${file}: the file must hold a JSON object`);
+  }
+  // A mistyped key would fall back to a default: "webhok" gives a night
+  // without an alert, and "agent" starts sessions with agents nobody chose.
+  // `$schema` is the key that editors read to find a schema; it sets nothing.
+  const unknown = Object.keys(value)
+    .filter((key) => key !== "$schema" && !PORTFOLIO_SETTINGS.includes(key))
+    .sort();
+  if (unknown.length > 0) {
+    const names = unknown.map((key) => `"${key}"`).join(", ");
+    const verb = unknown.length === 1 ? "is not a setting" : "are not settings";
+    throw new Error(
+      `${file}: ${names} ${verb}. The settings are ${PORTFOLIO_SETTINGS.join(", ")}.`,
+    );
+  }
+  return value as Record<string, unknown>;
+}
+
+function optionalText(
+  file: string,
+  raw: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = raw[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error(`${file}: "${key}" must be a string that is not empty`);
+  }
+  return value;
+}
+
+function isHttpsUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function loadPortfolio(file: string): Portfolio {
+  const raw = readPortfolioFile(file);
   const repos = raw["repos"];
   if (
     !Array.isArray(repos) ||
@@ -37,16 +96,16 @@ export function loadPortfolio(file: string): Portfolio {
   ) {
     throw new Error(`${file}: "repos" must be a list of repository paths`);
   }
-  const mode = (raw["mode"] as string | undefined) ?? "spec";
+  const mode = raw["mode"] ?? "spec";
   if (mode !== "spec" && mode !== "blind") {
     throw new Error(`${file}: "mode" must be "spec" or "blind"`);
   }
-  const notify = (raw["notify"] as string | undefined) ?? "changes";
+  const notify = raw["notify"] ?? "changes";
   if (notify !== "always" && notify !== "changes") {
     throw new Error(`${file}: "notify" must be "always" or "changes"`);
   }
-  const webhook = raw["webhook"] as string | undefined;
-  if (webhook !== undefined && !/^https:\/\//.test(webhook)) {
+  const webhook = raw["webhook"];
+  if (webhook !== undefined && !isHttpsUrl(webhook)) {
     throw new Error(`${file}: "webhook" must be an https URL`);
   }
   const tasks = raw["tasks"] ?? 3;
@@ -58,11 +117,11 @@ export function loadPortfolio(file: string): Portfolio {
     return isAbsolute(expanded) ? expanded : resolve(file, "..", expanded);
   };
   return {
-    agents: (raw["agents"] as string | undefined) ?? "claude,codex",
+    agents: optionalText(file, raw, "agents") ?? "claude,codex",
     mode,
     notify,
     reportDir: abs(
-      (raw["reportDir"] as string | undefined) ?? "~/homefield-reports",
+      optionalText(file, raw, "reportDir") ?? "~/homefield-reports",
     ),
     repos: (repos as string[]).map(abs),
     tasks,

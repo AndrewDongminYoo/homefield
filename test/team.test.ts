@@ -140,6 +140,59 @@ test("a portfolio is checked and its paths are made absolute", () => {
   }
 });
 
+test("a portfolio key that is not a setting, or a value of the wrong type, is an error", () => {
+  const dir = mkdtempSync(join(tmpdir(), "homefield-portfolio-"));
+  try {
+    const file = join(dir, "p.json");
+    // "webhok" for "webhook": without the check the night runs with no alert.
+    const cases: [string, RegExp][] = [
+      [
+        '{ "repos": ["a"], "webhok": "https://x.example/h" }',
+        /p\.json: "webhok" is not a setting/,
+      ],
+      [
+        '{ "repos": ["a"], "agent": "claude", "task": 1 }',
+        /"agent", "task" are not settings/,
+      ],
+      ['{ "repos": ["a"], "agents": ["claude"] }', /p\.json: "agents" must be/],
+      ['{ "repos": ["a"], "agents": "" }', /p\.json: "agents" must be/],
+      ['{ "repos": ["a"], "reportDir": 5 }', /p\.json: "reportDir" must be/],
+      [
+        '{ "repos": ["a"], "webhook": ["https://x.example/h"] }',
+        /p\.json: "webhook" must be an https URL/,
+      ],
+      ['{ "repos": ["a"], "webhook": "https://" }', /https URL/],
+      ['{ "repos": ["a"], "mode": 1 }', /p\.json: "mode" must be/],
+      ["null", /p\.json: the file must hold a JSON object/],
+      ['{ "repos": ["a"], }', /p\.json: /],
+    ];
+    for (const [text, pattern] of cases) {
+      writeFileSync(file, text);
+      assert.throws(() => loadPortfolio(file), pattern, text);
+    }
+    // Editors use this key to find a schema. It is not a setting.
+    writeFileSync(
+      file,
+      JSON.stringify({
+        $schema: "./schema.json",
+        agents: "claude",
+        mode: "blind",
+        notify: "always",
+        reportDir: "./reports",
+        repos: ["a"],
+        tasks: 1,
+        webhook: "https://x.example/h",
+      }),
+    );
+    const portfolio = loadPortfolio(file);
+    assert.equal(portfolio.agents, "claude");
+    assert.equal(portfolio.reportDir, join(dir, "reports"));
+    assert.equal(portfolio.webhook, "https://x.example/h");
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 test("the night message names a regression and a model change", () => {
   const run = (agent: string, outcome: RunRecord["outcome"]) =>
     ({ agent, outcome }) as RunRecord;
